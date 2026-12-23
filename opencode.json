@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "openframe": {
+        "type": "local",
+        "command": ["node", "--import", "tsx", "server/src/mcp.ts"],
+        "environment": {
+          "OPENFRAME_URL": "http://127.0.0.1:4321"
+        }
+      }
+    }
+  }
+}

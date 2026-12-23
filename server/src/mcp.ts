@@ -1,0 +1,625 @@
+/**
+ * OpenFrame MCP-Server
+ *
+ * Startet als stdio-MCP-Server und verbindet sich per WebSocket mit dem
+ * lokalen OpenFrame-Server. Ist das Frontend geöffnet, werden Änderungen
+ * live auf dem Canvas sichtbar; sonst werden sie direkt in die
+ * .openframe.json geschrieben.
+ */
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import WebSocket from "ws";
+import path from "node:path";
+import { promises as fs } from "node:fs";
+import {
+  contrastingTextColor,
+  createFrame,
+  createPage,
+  getActivePage,
+  nodeFromInput,
+  normalizeEffect,
+  normalizePaint,
+  normalizeStroke,
+  type AgentRequest,
+  type NodeInput,
+  type OpenFrameDocument,
+  type Paint,
+  type SceneNode,
+} from "@openframe/shared";
+
+const SERVER_URL = (process.env.OPENFRAME_URL ?? "http://127.0.0.1:4321").replace(/\/$/, "");
+
+/* ------------------------------------------------------------------ */
+/* WebSocket-Bridge zum OpenFrame-Server                                */
+/* ------------------------------------------------------------------ */
+
+interface PendingRequest {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+class Bridge {
+  private ws: WebSocket | null = null;
+  private connecting: Promise<WebSocket> | null = null;
+  private pending = new Map<string, PendingRequest>();
+  private seq = 0;
+
+  private connect(): Promise<WebSocket> {
+    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
+    if (this.connecting) return this.connecting;
+
+    this.connecting = new Promise<WebSocket>((resolve, reject) => {
+      const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent`;
+      const ws = new WebSocket(url);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(
+          new Error(
+            `OpenFrame-Server nicht erreichbar unter ${SERVER_URL}. Starte ihn mit "npm run dev:server" im Projektordner.`,
+          ),
+        );
+      }, 5000);
+
+      ws.once("open", () => {
+        clearTimeout(timer);
+        this.ws = ws;
+        resolve(ws);
+      });
+      ws.once("error", (error) => {
+        clearTimeout(timer);
+        this.ws = null;
+        reject(new Error(`Verbindung zum OpenFrame-Server fehlgeschlagen (${SERVER_URL}): ${error.message}`));
+      });
+      ws.on("message", (data) => this.handleMessage(data.toString()));
+      ws.on("close", () => {
+        this.ws = null;
+        for (const [id, pending] of this.pending) {
+          clearTimeout(pending.timer);
+          pending.reject(new Error("Verbindung zum OpenFrame-Server verloren."));
+          this.pending.delete(id);
+        }
+      });
+    }).finally(() => {
+      this.connecting = null;
+    });
+
+    return this.connecting;
+  }
+
+  private handleMessage(raw: string): void {
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (message.type !== "response") return;
+    const id = String(message.id ?? "");
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    if (message.ok) pending.resolve(message.result);
+    else pending.reject(new Error(String(message.error ?? "Unbekannter Fehler")));
+  }
+
+  async request(request: AgentRequest, timeoutMs = 30_000): Promise<unknown> {
+    const ws = await this.connect();
+    const id = `mcp_${++this.seq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error("Zeitüberschreitung: OpenFrame hat nicht geantwortet."));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ type: "request", id, request }));
+    });
+  }
+
+  async close(): Promise<void> {
+    this.ws?.close();
+    this.ws = null;
+  }
+}
+
+const bridge = new Bridge();
+
+/* ------------------------------------------------------------------ */
+/* Projekt-Kontext                                                     */
+/* ------------------------------------------------------------------ */
+
+let activeProjectId: string | null = process.env.OPENFRAME_PROJECT_ID ?? null;
+
+async function resolveProject(explicit?: string): Promise<string> {
+  if (explicit) {
+    activeProjectId = explicit;
+    return explicit;
+  }
+  if (activeProjectId) return activeProjectId;
+  const { projects } = (await bridge.request({ kind: "list_projects" })) as {
+    projects: Array<{ id: string }>;
+  };
+  if (!projects.length) throw new Error("Noch kein Projekt vorhanden. Erstelle eines mit create_project.");
+  activeProjectId = projects[0]!.id;
+  return activeProjectId;
+}
+
+/* ------------------------------------------------------------------ */
+/* Schema-Bausteine                                                    */
+/* ------------------------------------------------------------------ */
+
+const projectIdSchema = z
+  .string()
+  .optional()
+  .describe("Projekt-ID. Ohne Angabe wird das aktive bzw. zuletzt geänderte Projekt genutzt.");
+
+const paintInput = z.object({
+  type: z.enum(["solid", "linear-gradient", "radial-gradient"]).optional(),
+  color: z.string().optional().describe("z.B. #8b7cf6 oder rgba(139,124,246,0.4)"),
+  opacity: z.number().min(0).max(1).optional(),
+  angle: z.number().optional().describe("Verlaufswinkel in Grad (nur linear), 90 = links nach rechts"),
+  stops: z
+    .array(
+      z.object({
+        color: z.string(),
+        position: z.number().min(0).max(1).optional(),
+        offset: z.number().min(0).max(1).optional(),
+      }),
+    )
+    .optional(),
+  cx: z.number().optional(),
+  cy: z.number().optional(),
+  radius: z.number().optional(),
+});
+
+const paintSchema = z.union([z.string(), paintInput]);
+
+const strokeInput = z.union([
+  paintSchema,
+  z.object({
+    color: z.string().optional(),
+    paint: paintInput.optional(),
+    width: z.number().optional(),
+    align: z.enum(["inside", "center", "outside"]).optional(),
+    visible: z.boolean().optional(),
+  }),
+]);
+
+const effectInput = z.object({
+  type: z.enum(["drop-shadow", "inner-shadow", "layer-blur", "background-blur"]),
+  color: z.string().optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  blur: z.number().optional(),
+  visible: z.boolean().optional(),
+});
+
+const textInput = z.union([
+  z.string(),
+  z.object({
+    content: z.string().optional(),
+    fontFamily: z.string().optional(),
+    fontSize: z.number().optional(),
+    fontWeight: z.number().optional(),
+    lineHeight: z.number().optional(),
+    letterSpacing: z.number().optional(),
+    align: z.enum(["left", "center", "right"]).optional(),
+    verticalAlign: z.enum(["top", "middle", "bottom"]).optional(),
+    color: z.string().optional(),
+  }),
+]);
+
+const cornerInput = z.union([
+  z.number(),
+  z.object({
+    topLeft: z.number().optional(),
+    topRight: z.number().optional(),
+    bottomRight: z.number().optional(),
+    bottomLeft: z.number().optional(),
+  }),
+]);
+
+const nodeModelHint =
+  "Node-Felder: x,y,width,height,rotation,opacity,fills[],strokes[],cornerRadius,effects[],text,svg,children. Positionen sind relativ zum Eltern-Frame.";
+
+/** Fills des nächsten gefüllten Vorfahren – für kontrastreiche Text-Standardfarbe. */
+function backgroundFillsFor(nodes: SceneNode[], id: string | undefined): Paint[] {
+  if (!id) return [];
+  const trail: SceneNode[] = [];
+  const walk = (list: SceneNode[], ancestors: SceneNode[]): boolean => {
+    for (const node of list) {
+      const next = [...ancestors, node];
+      if (node.id === id) {
+        trail.push(...next);
+        return true;
+      }
+      if (node.children && walk(node.children, next)) return true;
+    }
+    return false;
+  };
+  walk(nodes, []);
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const fills = trail[i]!.fills;
+    if (fills.length) return fills;
+  }
+  return [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Ergebnis-Helfer                                                     */
+/* ------------------------------------------------------------------ */
+
+function textResult(value: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: typeof value === "string" ? value : JSON.stringify(value, null, 2),
+      },
+    ],
+  };
+}
+
+function errorResult(error: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `Fehler: ${error instanceof Error ? error.message : String(error)}`,
+      },
+    ],
+    isError: true,
+  };
+}
+
+async function run(fn: () => Promise<unknown>) {
+  try {
+    return textResult(await fn());
+  } catch (error) {
+    return errorResult(error);
+  }
+}
+
+function normalizePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...patch };
+  if (Array.isArray(next.fills)) next.fills = next.fills.map((p) => normalizePaint(p));
+  if (Array.isArray(next.strokes)) next.strokes = next.strokes.map((s) => normalizeStroke(s));
+  if (Array.isArray(next.effects)) {
+    next.effects = next.effects.map((e) => normalizeEffect(e)).filter((e) => e !== null);
+  }
+  if (typeof next.text === "string") next.text = { content: next.text };
+  if (typeof next.fill === "string" || (next.fill && typeof next.fill === "object")) {
+    next.fills = [normalizePaint(next.fill)];
+    delete next.fill;
+  }
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* MCP-Server                                                          */
+/* ------------------------------------------------------------------ */
+
+const server = new McpServer(
+  { name: "openframe", version: "0.1.0" },
+  {
+    instructions:
+      "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
+      nodeModelHint,
+  },
+);
+
+server.registerTool(
+  "list_projects",
+  {
+    title: "Projekte auflisten",
+    description: "Listet alle lokalen OpenFrame-Projekte (.openframe.json) mit ID, Name und Änderungsdatum.",
+    inputSchema: {},
+  },
+  async () =>
+    run(async () => {
+      const { projects } = (await bridge.request({ kind: "list_projects" })) as {
+        projects: Array<{ id: string; name: string; updatedAt: string; nodeCount?: number }>;
+      };
+      if (!activeProjectId && projects[0]) activeProjectId = projects[0].id;
+      return { activeProjectId, projects };
+    }),
+);
+
+server.registerTool(
+  "create_project",
+  {
+    title: "Projekt erstellen",
+    description: "Erstellt ein neues lokales OpenFrame-Projekt und aktiviert es.",
+    inputSchema: { name: z.string().describe("Projektname, z.B. 'Landing Page'") },
+  },
+  async (args) =>
+    run(async () => {
+      const { project } = (await bridge.request({ kind: "create_project", name: args.name })) as {
+        project: OpenFrameDocument;
+      };
+      activeProjectId = project.id;
+      return { projectId: project.id, name: project.name, createdAt: project.createdAt };
+    }),
+);
+
+server.registerTool(
+  "open_project",
+  {
+    title: "Projekt öffnen",
+    description: "Wählt ein bestehendes Projekt als aktives Projekt für die folgenden Tool-Aufrufe.",
+    inputSchema: { projectId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      const { project } = (await bridge.request({ kind: "open_project", projectId: args.projectId })) as {
+        project: { id: string; name: string; updatedAt: string };
+      };
+      activeProjectId = project.id;
+      return { ...project, active: true };
+    }),
+);
+
+server.registerTool(
+  "get_document",
+  {
+    title: "Dokument lesen",
+    description:
+      "Liefert das komplette Szenengraph-Dokument (Seiten und Nodes) des aktiven Projekts als JSON. Vor Änderungen aufrufen, um bestehende Node-IDs zu kennen.",
+    inputSchema: { projectId: projectIdSchema },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      return { projectId, document };
+    }),
+);
+
+server.registerTool(
+  "create_frame",
+  {
+    title: "Frame erstellen",
+    description:
+      "Erstellt einen Frame (Artboard) auf der aktiven Seite. Ohne x/y wird er unter vorhandenen Inhalten platziert.",
+    inputSchema: {
+      projectId: projectIdSchema,
+      name: z.string().optional(),
+      width: z.number().positive().optional().describe("Standard 1200"),
+      height: z.number().positive().optional().describe("Standard 800"),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      fill: paintSchema.optional().describe("Hintergrund, Standard #ffffff"),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      const page = getActivePage(document);
+      const frameCount = page.children.filter((n) => n.type === "frame").length;
+      const maxBottom = page.children.reduce((max, n) => Math.max(max, n.y + n.height), 0);
+      const frame = createFrame({
+        name: args.name ?? `Frame ${frameCount + 1}`,
+        x: args.x ?? 0,
+        y: args.y ?? (page.children.length ? maxBottom + 80 : 0),
+        width: args.width ?? 1200,
+        height: args.height ?? 800,
+        fills: args.fill ? [normalizePaint(args.fill)] : [{ type: "solid", color: "#ffffff" }],
+      });
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "add_node", node: frame, parentId: null }],
+      });
+      return {
+        projectId,
+        frameId: frame.id,
+        name: frame.name,
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+      };
+    }),
+);
+
+server.registerTool(
+  "add_node",
+  {
+    title: "Node hinzufügen",
+    description:
+      "Fügt eine Node hinzu: frame, rectangle, ellipse, text, vector, group oder card (Karte mit Radius + Schatten). " +
+      "Fills akzeptieren Farbstrings, Verlaufs-Objekte oder Effekt-Arrays. " +
+      nodeModelHint,
+    inputSchema: {
+      type: z.enum(["frame", "rectangle", "ellipse", "text", "vector", "group", "card"]),
+      projectId: projectIdSchema,
+      parentId: z.string().optional().describe("ID des Eltern-Frames. Ohne Angabe auf Seitenebene."),
+      name: z.string().optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().positive().optional(),
+      height: z.number().positive().optional(),
+      rotation: z.number().optional(),
+      opacity: z.number().min(0).max(1).optional(),
+      fill: paintSchema.optional(),
+      fills: z.array(paintSchema).optional(),
+      stroke: strokeInput.optional(),
+      strokes: z.array(strokeInput).optional(),
+      cornerRadius: cornerInput.optional(),
+      effects: z.array(effectInput).optional(),
+      text: textInput.optional(),
+      svg: z.string().optional().describe("SVG-Markup für type=vector"),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { projectId: _p, parentId, ...rest } = args;
+      const node = nodeFromInput(rest as NodeInput);
+
+      // Ohne explizite Farbe: Textfarbe passend zum Hintergrund des Eltern-Frames wählen.
+      const textColorGiven =
+        args.fill !== undefined ||
+        args.fills !== undefined ||
+        (typeof args.text === "object" && args.text !== null && (args.text as { color?: string }).color !== undefined);
+      if (node.type === "text" && !textColorGiven) {
+        const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+          document: OpenFrameDocument;
+        };
+        const page = getActivePage(document);
+        node.fills = [
+          { type: "solid", color: contrastingTextColor(backgroundFillsFor(page.children, parentId), "#F5F5F7") },
+        ];
+      }
+
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "add_node", node, parentId: parentId ?? null }],
+      });
+      return {
+        projectId,
+        nodeId: node.id,
+        type: node.type,
+        name: node.name,
+        x: node.x,
+        y: node.y,
+        width: node.width,
+        height: node.height,
+      };
+    }),
+);
+
+server.registerTool(
+  "update_node",
+  {
+    title: "Node aktualisieren",
+    description:
+      "Ändert Eigenschaften einer Node per Teil-Update, z.B. { x: 40, fills: ['#22d3ee'], cornerRadius: 16, effects: [{ type: 'drop-shadow', blur: 32 }], text: { fontSize: 24 } }.",
+    inputSchema: {
+      projectId: projectIdSchema,
+      nodeId: z.string(),
+      patch: z
+        .record(z.string(), z.unknown())
+        .describe("Node-Teil-Update. Verschachtelte Objekte (text, cornerRadius) werden gemerged, Arrays ersetzt."),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const patch = normalizePatch(args.patch);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "update_node", nodeId: args.nodeId, patch }],
+      });
+      return { projectId, nodeId: args.nodeId, updated: Object.keys(patch) };
+    }),
+);
+
+server.registerTool(
+  "delete_node",
+  {
+    title: "Node löschen",
+    description: "Löscht eine Node inklusive aller Kinder.",
+    inputSchema: { projectId: projectIdSchema, nodeId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "delete_node", nodeId: args.nodeId }],
+      });
+      return { projectId, deleted: args.nodeId };
+    }),
+);
+
+server.registerTool(
+  "add_page",
+  {
+    title: "Seite hinzufügen",
+    description: "Legt eine neue Seite im aktiven Projekt an und aktiviert sie.",
+    inputSchema: { projectId: projectIdSchema, name: z.string().optional() },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const page = createPage(args.name ?? "Neue Seite");
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "add_page", page, setActive: true }],
+      });
+      return { projectId, pageId: page.id, name: page.name };
+    }),
+);
+
+server.registerTool(
+  "export_frame",
+  {
+    title: "Frame exportieren",
+    description:
+      "Exportiert einen Frame als SVG oder hochauflösendes PNG (scale, Standard 2) nach ./exports und gibt den Dateipfad zurück. PNG benötigt das geöffnete Frontend.",
+    inputSchema: {
+      projectId: projectIdSchema,
+      frameId: z.string(),
+      format: z.enum(["svg", "png"]).optional().describe("Standard svg"),
+      scale: z.number().positive().optional().describe("Auflösungsfaktor, Standard 2"),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const format = args.format ?? "svg";
+      const scale = args.scale ?? 2;
+      const result = (await bridge.request(
+        { kind: "export_frame", projectId, frameId: args.frameId, format, scale },
+        45_000,
+      )) as { svg?: string; png?: string; width: number; height: number; name?: string };
+
+      const exportsDir = path.resolve(import.meta.dirname, "../../exports");
+      await fs.mkdir(exportsDir, { recursive: true });
+      const safeName = `${(result.name ?? "frame")
+        .toLowerCase()
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "frame"}-${args.frameId.slice(-5)}`;
+
+      if (format === "svg") {
+        if (!result.svg) throw new Error("Kein SVG vom Renderer erhalten.");
+        const file = path.join(exportsDir, `${safeName}.svg`);
+        await fs.writeFile(file, result.svg, "utf8");
+        return {
+          path: file,
+          format,
+          width: result.width,
+          height: result.height,
+          svgPreview: result.svg.slice(0, 1200),
+        };
+      }
+
+      if (!result.png) throw new Error("Kein PNG vom Frontend erhalten.");
+      const file = path.join(exportsDir, `${safeName}.png`);
+      const base64 = result.png.replace(/^data:image\/png;base64,/, "");
+      await fs.writeFile(file, Buffer.from(base64, "base64"));
+      return { path: file, format, width: result.width, height: result.height };
+    }),
+);
+
+/* ------------------------------------------------------------------ */
+/* Start                                                               */
+/* ------------------------------------------------------------------ */
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
+console.error("[openframe-mcp] MCP-Server bereit (stdio)");

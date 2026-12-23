@@ -1,0 +1,267 @@
+/**
+ * OpenFrame – gemeinsames Szenengraph-Modell
+ *
+ * Dokument -> Seiten -> Nodes (Frame, Rectangle, Ellipse, Text, Group, Vector).
+ * Koordinaten von Kindern sind relativ zum Eltern-Frame.
+ */
+
+export type NodeType = "frame" | "group" | "rectangle" | "ellipse" | "text" | "vector";
+
+export type Tool = "select" | "frame" | "rectangle" | "ellipse" | "text" | "hand";
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fills / Paint                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface GradientStop {
+  color: string;
+  /** 0..1 */
+  position: number;
+}
+
+export interface SolidPaint {
+  type: "solid";
+  color: string;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export interface LinearGradientPaint {
+  type: "linear-gradient";
+  stops: GradientStop[];
+  /** CSS-Winkel in Grad: 0 = nach oben, 90 = nach rechts */
+  angle: number;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export interface RadialGradientPaint {
+  type: "radial-gradient";
+  stops: GradientStop[];
+  /** Mittelpunkt relativ zur Node-Box (0..1) */
+  cx: number;
+  cy: number;
+  /** Radius relativ zur Node-Box (0..1) */
+  radius: number;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export type Paint = SolidPaint | LinearGradientPaint | RadialGradientPaint;
+export type PaintType = Paint["type"];
+
+/* ------------------------------------------------------------------ */
+/* Konturen                                                            */
+/* ------------------------------------------------------------------ */
+
+export type StrokeAlign = "inside" | "center" | "outside";
+
+export interface Stroke {
+  paint: Paint;
+  width: number;
+  align: StrokeAlign;
+  visible?: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Eckenradien                                                         */
+/* ------------------------------------------------------------------ */
+
+export interface CornerRadius {
+  topLeft: number;
+  topRight: number;
+  bottomRight: number;
+  bottomLeft: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Effekte                                                             */
+/* ------------------------------------------------------------------ */
+
+export interface DropShadowEffect {
+  id: string;
+  type: "drop-shadow";
+  visible: boolean;
+  color: string;
+  x: number;
+  y: number;
+  blur: number;
+}
+
+export interface InnerShadowEffect {
+  id: string;
+  type: "inner-shadow";
+  visible: boolean;
+  color: string;
+  x: number;
+  y: number;
+  blur: number;
+}
+
+export interface LayerBlurEffect {
+  id: string;
+  type: "layer-blur";
+  visible: boolean;
+  blur: number;
+}
+
+export interface BackgroundBlurEffect {
+  id: string;
+  type: "background-blur";
+  visible: boolean;
+  blur: number;
+}
+
+export type Effect =
+  | DropShadowEffect
+  | InnerShadowEffect
+  | LayerBlurEffect
+  | BackgroundBlurEffect;
+
+export type EffectType = Effect["type"];
+
+/* ------------------------------------------------------------------ */
+/* Auto-Layout                                                         */
+/* ------------------------------------------------------------------ */
+
+export interface AutoLayoutPadding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface AutoLayout {
+  enabled: boolean;
+  direction: "row" | "column";
+  gap: number;
+  padding: AutoLayoutPadding;
+  alignItems: "start" | "center" | "end" | "stretch";
+  justifyContent: "start" | "center" | "end" | "space-between";
+}
+
+/* ------------------------------------------------------------------ */
+/* Text                                                                */
+/* ------------------------------------------------------------------ */
+
+export interface TextProps {
+  content: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  /** Zeilenhöhe als Multiplikator der Schriftgröße */
+  lineHeight: number;
+  letterSpacing: number;
+  align: "left" | "center" | "right";
+  verticalAlign: "top" | "middle" | "bottom";
+}
+
+/* ------------------------------------------------------------------ */
+/* Node                                                                */
+/* ------------------------------------------------------------------ */
+
+export interface SceneNode {
+  id: string;
+  type: NodeType;
+  name: string;
+
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Grad, Drehung um die Mitte */
+  rotation: number;
+  opacity: number;
+
+  visible: boolean;
+  locked: boolean;
+
+  fills: Paint[];
+  strokes: Stroke[];
+  cornerRadius: CornerRadius;
+  effects: Effect[];
+
+  children?: SceneNode[];
+  clipsContent?: boolean;
+  autoLayout?: AutoLayout;
+
+  text?: TextProps;
+  /** Rohes SVG-Markup (oder inneres Markup) für Vector-Nodes */
+  svg?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dokument                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface Page {
+  id: string;
+  name: string;
+  children: SceneNode[];
+}
+
+export interface OpenFrameDocument {
+  version: 1;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  activePageId: string;
+  pages: Page[];
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  nodeCount?: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Live-Bridge / MCP                                                   */
+/* ------------------------------------------------------------------ */
+
+export type AgentRequest =
+  | { kind: "list_projects" }
+  | { kind: "create_project"; name: string }
+  | { kind: "open_project"; projectId: string }
+  | { kind: "get_document"; projectId: string }
+  | { kind: "apply_ops"; projectId: string; ops: SceneOp[] }
+  | {
+      kind: "export_frame";
+      projectId: string;
+      frameId: string;
+      format: "svg" | "png";
+      scale?: number;
+    };
+
+export type SceneOp =
+  | {
+      op: "add_node";
+      node: SceneNode;
+      parentId?: string | null;
+      pageId?: string;
+      index?: number;
+    }
+  | { op: "update_node"; nodeId: string; patch: Record<string, unknown> }
+  | { op: "delete_node"; nodeId: string }
+  | { op: "add_page"; page: Page; setActive?: boolean }
+  | { op: "update_page"; pageId: string; patch: Partial<Page> }
+  | { op: "delete_page"; pageId: string }
+  | { op: "set_active_page"; pageId: string };
+
+export interface AgentBridgeMessage {
+  type: "request" | "response" | "hello";
+  id?: string;
+  request?: AgentRequest;
+  ok?: boolean;
+  result?: unknown;
+  error?: string;
+  role?: "editor" | "agent";
+  projectId?: string;
+}

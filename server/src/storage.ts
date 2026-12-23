@@ -1,0 +1,150 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import type { OpenFrameDocument, ProjectSummary, SceneNode } from "@openframe/shared";
+import { countNodes, createDocument, findNode } from "@openframe/shared";
+
+export const PROJECTS_DIR = process.env.OPENFRAME_PROJECTS_DIR
+  ? path.resolve(process.env.OPENFRAME_PROJECTS_DIR)
+  : path.resolve(import.meta.dirname, "../../projects");
+
+const EXT = ".openframe.json";
+const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+export function isValidProjectId(id: string): boolean {
+  return ID_PATTERN.test(id) && id.length > 0 && id.length <= 120;
+}
+
+export function projectPath(id: string): string {
+  if (!isValidProjectId(id)) throw Object.assign(new Error("Ungültige Projekt-ID"), { statusCode: 400 });
+  return path.join(PROJECTS_DIR, `${id}${EXT}`);
+}
+
+export async function ensureProjectsDir(): Promise<void> {
+  await fs.mkdir(PROJECTS_DIR, { recursive: true });
+}
+
+export function assertDocument(value: unknown): asserts value is OpenFrameDocument {
+  if (!value || typeof value !== "object") throw Object.assign(new Error("Ungültiges Dokument"), { statusCode: 400 });
+  const doc = value as Partial<OpenFrameDocument>;
+  if (doc.version !== 1) throw Object.assign(new Error("Nicht unterstützte Dokumentversion"), { statusCode: 400 });
+  if (typeof doc.id !== "string" || !Array.isArray(doc.pages) || doc.pages.length === 0) {
+    throw Object.assign(new Error("Dokument benötigt id und mindestens eine Seite"), { statusCode: 400 });
+  }
+  for (const page of doc.pages) {
+    if (!page || typeof page.id !== "string" || !Array.isArray(page.children)) {
+      throw Object.assign(new Error("Ungültige Seite im Dokument"), { statusCode: 400 });
+    }
+  }
+  if (typeof doc.activePageId !== "string") throw Object.assign(new Error("activePageId fehlt"), { statusCode: 400 });
+}
+
+export function summarizeProject(doc: OpenFrameDocument): ProjectSummary {
+  return {
+    id: doc.id,
+    name: doc.name,
+    updatedAt: doc.updatedAt,
+    nodeCount: doc.pages.reduce((sum, page) => sum + countNodes(page.children), 0),
+  };
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  await ensureProjectsDir();
+  const entries = await fs.readdir(PROJECTS_DIR);
+  const projects: ProjectSummary[] = [];
+  for (const entry of entries) {
+    if (!entry.endsWith(EXT)) continue;
+    try {
+      const raw = await fs.readFile(path.join(PROJECTS_DIR, entry), "utf8");
+      const doc = JSON.parse(raw) as OpenFrameDocument;
+      assertDocument(doc);
+      projects.push(summarizeProject(doc));
+    } catch (error) {
+      console.error(`[storage] Überspringe ungültige Datei ${entry}:`, error instanceof Error ? error.message : error);
+    }
+  }
+  return projects.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
+
+export async function readProject(id: string): Promise<OpenFrameDocument> {
+  try {
+    const raw = await fs.readFile(projectPath(id), "utf8");
+    const doc = JSON.parse(raw) as OpenFrameDocument;
+    assertDocument(doc);
+    return doc;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error(`Projekt ${id} nicht gefunden`), { statusCode: 404 });
+    }
+    throw error;
+  }
+}
+
+export async function writeProject(id: string, doc: OpenFrameDocument): Promise<OpenFrameDocument> {
+  assertDocument(doc);
+  await ensureProjectsDir();
+  const normalized: OpenFrameDocument = {
+    ...structuredClone(doc),
+    id,
+    updatedAt: new Date().toISOString(),
+  };
+  await fs.writeFile(projectPath(id), JSON.stringify(normalized, null, 2), "utf8");
+  return normalized;
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  try {
+    await fs.unlink(projectPath(id));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error(`Projekt ${id} nicht gefunden`), { statusCode: 404 });
+    }
+    throw error;
+  }
+}
+
+function slugify(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "design"
+  );
+}
+
+async function uniqueProjectId(name: string): Promise<string> {
+  await ensureProjectsDir();
+  const base = slugify(name);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const suffix = Math.random().toString(36).slice(2, 7);
+    const id = `${base}-${suffix}`;
+    try {
+      await fs.access(projectPath(id));
+    } catch {
+      return id;
+    }
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+export async function createProject(name: string): Promise<OpenFrameDocument> {
+  const cleanName = name.trim() || "Unbenannt";
+  const id = await uniqueProjectId(cleanName);
+  const doc = createDocument(cleanName);
+  doc.id = id;
+  return writeProject(id, doc);
+}
+
+export function findNodeInDocument(doc: OpenFrameDocument, nodeId: string): SceneNode | null {
+  for (const page of doc.pages) {
+    const node = findNode(page.children, nodeId);
+    if (node) return node;
+  }
+  return null;
+}

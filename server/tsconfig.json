@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@openframe/shared": ["../shared/src/index.ts"]
+    }
+  },
+  "include": ["src", "scripts"]
+}

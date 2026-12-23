@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@theme {
+  /* Figma-Dark-Palette */
+  --color-canvas: #1e1e1e;
+  --color-panel: #2c2c2c;
+  --color-panel-2: #383838;
+  --color-panel-3: #444444;
+  --color-line: #383838;
+  --color-line-soft: #313131;
+  --color-text: #ffffff;
+  --color-muted: #b3b3b3;
+  --color-faint: #8c8c8c;
+  --color-accent: #0d99ff;
+  --color-accent-strong: #0b87e0;
+  --color-accent-soft: rgba(13, 153, 255, 0.16);
+  --color-success: #14ae5c;
+  --color-warning: #f5a623;
+  --color-danger: #f24822;
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #4a4a4a transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4a4a4a;
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::selection {
+  background: rgba(13, 153, 255, 0.35);
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+}
+
+input[type="color"] {
+  padding: 0;
+  border: 0;
+}
+
+.no-select {
+  user-select: none;
+}
+
+.fade-in {
+  animation: fade-in 120ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

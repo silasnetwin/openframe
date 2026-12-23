@@ -1,0 +1,180 @@
+<p align="center">
+  <img src="app/public/logo.svg" width="96" height="96" alt="OpenFrame logo" />
+</p>
+
+<h1 align="center">OpenFrame</h1>
+
+<p align="center">
+  <em>Local-first, open-source UI design &amp; prototyping tool with a built-in MCP server for AI agents</em>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" /></a>
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white" />
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" />
+  <img alt="MCP Ready" src="https://img.shields.io/badge/MCP-Ready-8B5CF6" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshot-editor.png" alt="OpenFrame editor with the OpenFrame Brand icon project" width="100%" />
+</p>
+
+OpenFrame is a slim, local alternative to Figma. It runs entirely on your machine, stores designs as plain JSON files, and ships with a Model Context Protocol (MCP) server so AI agents can create and edit designs live on the canvas.
+
+Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official MCP SDK.
+
+## Features
+
+### 🔒 100% Local & Privacy-First
+- Designs are human-readable `.openframe.json` files in `./projects` – easy to back up, diff and version with Git.
+- No account, no cloud, no telemetry. Nothing leaves your machine.
+- Autosave after every change, plus a full undo/redo history.
+
+### 🎨 Figma-Style Editor
+- Infinite canvas with cursor-anchored zoom, pan, marquee selection, drag & drop and resize handles.
+- Nested frames, groups, rectangles, ellipses, text and SVG/vector nodes.
+- Solid, linear and radial gradients; inside/center/outside strokes (light edges); per-corner radii.
+- Drop shadows, inner shadows, layer blur and acrylic background blur.
+- Figma-dark UI with blue selection frames, frame titles and drill-down selection (double-click or Ctrl/Cmd+click).
+- Export as SVG, PNG (2×) or JSON.
+
+### 🤖 AI-Native MCP Server
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 10 design tools.
+- Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
+- Works headless too: without the editor, the server applies changes directly to the project file.
+- Export frames as high-resolution SVG or PNG straight from the agent.
+
+## Quick Start
+
+Requirements: Node.js 20+ and npm.
+
+```bash
+git clone https://github.com/silasnetwin/openframe.git
+cd openframe
+npm install
+npm run dev
+```
+
+| URL | Service |
+| --- | --- |
+| http://localhost:5173 | Editor UI (Vite) |
+| http://127.0.0.1:4321 | REST API, WebSocket bridge and MCP backend |
+
+The app creates a starter project on first launch. Draw with `V` (select), `F` (frame), `R` (rectangle), `O` (ellipse), `T` (text) – or let an AI agent do it.
+
+Production build (single port, no Vite):
+
+```bash
+npm run build
+npm start        # http://127.0.0.1:4321
+```
+
+## MCP Integration
+
+The MCP server speaks **stdio** with your AI client and connects to the running OpenFrame server over WebSocket. Start the app first (`npm run dev`), then register the server.
+
+### OpenCode
+
+A ready-to-use [`opencode.json`](opencode.json) is included in the repository:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "openframe": {
+        "type": "local",
+        "command": ["node", "--import", "tsx", "server/src/mcp.ts"],
+        "environment": {
+          "OPENFRAME_URL": "http://127.0.0.1:4321"
+        }
+      }
+    }
+  }
+}
+```
+
+Or add it from the CLI, inside the OpenFrame folder:
+
+```bash
+opencode mcp add openframe --env OPENFRAME_URL=http://127.0.0.1:4321 -- node --import tsx server/src/mcp.ts
+```
+
+### Claude Desktop
+
+```json
+{
+  "mcpServers": {
+    "openframe": {
+      "command": "node",
+      "args": ["--import", "tsx", "C:/path/to/OpenFrame/server/src/mcp.ts"],
+      "env": { "OPENFRAME_URL": "http://127.0.0.1:4321" }
+    }
+  }
+}
+```
+
+### Available tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_projects` | List local projects |
+| `create_project` | Create and activate a project |
+| `open_project` | Activate an existing project |
+| `get_document` | Read the full scene graph as JSON |
+| `create_frame` | Add a frame/artboard to the active page |
+| `add_node` | Add frame, rectangle, ellipse, text, vector, group or card – with fills, gradients, effects, radius and text |
+| `update_node` | Patch node properties (nested objects merge, arrays replace) |
+| `delete_node` | Delete a node and all of its children |
+| `add_page` | Add a page to the project |
+| `export_frame` | Export a frame as SVG or high-resolution PNG to `./exports` |
+
+### Example prompt
+
+> Build a 1440×900 landing page in OpenFrame: a dark hero frame with a glassmorphism card (gradient fill, 24 px radius, soft shadow, background blur), a 48 px headline and three feature tiles. Export the frame as PNG afterwards.
+
+The agent will typically call `create_project` → `create_frame` → several `add_node` calls → `export_frame`.
+
+## Architecture
+
+```
+OpenFrame/
+├─ app/       React 19 editor UI: canvas, layers, inspector, toolbar
+├─ server/    Fastify API, WebSocket hub, project storage, MCP server
+├─ shared/    Scene-graph model, ops, geometry, SVG renderer
+├─ projects/  Local .openframe.json design files
+├─ exports/   Generated SVG/PNG exports
+└─ opencode.json
+```
+
+- **`shared/`** – framework-agnostic types and logic used by both the editor and the server: the scene graph model, immutable operations, hit-testing and the SVG renderer (the same renderer powers the canvas and the exports).
+- **`server/`** – Fastify REST API for project files, a WebSocket hub that bridges agents and the editor, and the MCP server exposed over stdio.
+- **`app/`** – the React editor. The canvas renders the shared SVG output; the inspector edits the document through the same store that handles undo/redo and autosave.
+
+### Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Server + Vite frontend |
+| `npm run dev:server` | Fastify server only (port 4321) |
+| `npm run dev:app` | Vite frontend only (port 5173) |
+| `npm run build` | Build the frontend |
+| `npm start` | Server incl. built frontend |
+| `npm run mcp` | Run the MCP server manually |
+| `npm run smoke:mcp` | End-to-end MCP smoke test |
+| `npm run typecheck` | Type-check all workspaces |
+
+## Known Limitations & Roadmap
+
+- **Background blur** is rendered in the live editor via `backdrop-filter`; it is omitted from SVG/PNG exports (SVG has no backdrop access).
+- **Auto layout** stores flex properties and arranges children on demand – it does not reflow continuously.
+- **Text** wraps on explicit newlines only, not at the node width.
+- **Rotated nodes** show axis-aligned selection boxes.
+- **Single-user editing**: the WebSocket link synchronizes AI agents, not multiple human collaborators.
+- **No bitmap/image nodes** yet.
+
+Planned: multiplayer collaboration, image/asset nodes, components & variants, a plugin API, and more MCP tools (batch operations, comments).
+
+## License
+
+[Apache License 2.0](LICENSE) – Copyright 2026 OpenFrame contributors.

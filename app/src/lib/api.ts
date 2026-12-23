@@ -1,0 +1,40 @@
+import type { OpenFrameDocument, ProjectSummary } from "@openframe/shared";
+
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "";
+const JSON_HEADERS = { "content-type": "application/json" };
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${url}`, init);
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body?.error) message = body.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(message || `HTTP ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  listProjects: async (): Promise<ProjectSummary[]> =>
+    (await request<{ projects: ProjectSummary[] }>("/api/projects")).projects,
+
+  createProject: (name: string): Promise<OpenFrameDocument> =>
+    request("/api/projects", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ name }) }),
+
+  getProject: (id: string): Promise<OpenFrameDocument> =>
+    request(`/api/projects/${encodeURIComponent(id)}`),
+
+  saveProject: (id: string, doc: OpenFrameDocument): Promise<{ ok: boolean }> =>
+    request(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(doc),
+    }),
+
+  deleteProject: (id: string): Promise<{ ok: boolean }> =>
+    request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};

@@ -1,0 +1,153 @@
+/**
+ * End-to-End-Smoke-Test für den OpenFrame-MCP-Server.
+ *
+ * Voraussetzung: Der OpenFrame-Server läuft (npm run dev:server).
+ * Für den PNG-Test muss zusätzlich das Frontend geöffnet sein.
+ *
+ *   npm run smoke:mcp
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import path from "node:path";
+
+const SERVER_URL = process.env.OPENFRAME_URL ?? "http://127.0.0.1:4321";
+
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: ["--import", "tsx", "src/mcp.ts"],
+  cwd: path.resolve(import.meta.dirname, ".."),
+  env: { ...process.env, OPENFRAME_URL: SERVER_URL } as Record<string, string>,
+  stderr: "inherit",
+});
+
+const client = new Client({ name: "openframe-smoke", version: "0.1.0" });
+await client.connect(transport);
+
+const tools = await client.listTools();
+console.log(`\nTools (${tools.tools.length}): ${tools.tools.map((t) => t.name).join(", ")}`);
+
+function parseResult(result: Awaited<ReturnType<typeof client.callTool>>): unknown {
+  const content = Array.isArray(result.content) ? result.content : [];
+  const first = content[0];
+  if (first && "text" in first) {
+    try {
+      return JSON.parse(first.text);
+    } catch {
+      return first.text;
+    }
+  }
+  return result;
+}
+
+async function call(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  const result = await client.callTool({ name, arguments: args });
+  if (result.isError) {
+    console.log(`\n[${name}] Fehler:`);
+    console.log(parseResult(result));
+    return null;
+  }
+  console.log(`\n[${name}] OK`);
+  return parseResult(result);
+}
+
+await call("list_projects");
+
+const created = (await call("create_project", { name: "MCP Smoke Test" })) as { projectId: string } | null;
+const projectId = created?.projectId;
+if (!projectId) throw new Error("create_project hat keine projectId geliefert");
+
+const frame = (await call("create_frame", { name: "Smoke Frame", width: 640, height: 420 })) as { frameId: string } | null;
+if (!frame) throw new Error("create_frame fehlgeschlagen");
+
+await call("add_node", {
+  type: "rectangle",
+  parentId: frame.frameId,
+  name: "Gradient Card",
+  x: 40,
+  y: 40,
+  width: 320,
+  height: 180,
+  cornerRadius: 24,
+  fills: [
+    {
+      type: "linear-gradient",
+      angle: 135,
+      stops: [
+        { color: "#a78bfa", position: 0 },
+        { color: "#22d3ee", position: 1 },
+      ],
+    },
+  ],
+  effects: [
+    { type: "drop-shadow", blur: 32, y: 12, color: "rgba(0,0,0,0.35)" },
+    { type: "background-blur", blur: 12 },
+  ],
+});
+
+await call("add_node", {
+  type: "text",
+  parentId: frame.frameId,
+  x: 40,
+  y: 250,
+  width: 400,
+  height: 40,
+  text: { content: "Hallo von MCP", fontSize: 28, fontWeight: 600, color: "#ffffff" },
+});
+
+const doc = (await call("get_document", { projectId })) as { document: { pages: Array<{ children: unknown[] }> } } | null;
+console.log(`Dokument: ${doc?.document.pages.length} Seite(n), ${doc?.document.pages[0]?.children.length} Root-Node(s)`);
+
+const svgExport = await call("export_frame", { projectId, frameId: frame.frameId, format: "svg" });
+if (!svgExport) throw new Error("SVG-Export fehlgeschlagen");
+
+// PNG-Export testen, wenn das Frontend mit dem Projekt verbunden ist.
+const live = await call("export_frame", { projectId, frameId: frame.frameId, format: "png", scale: 2 });
+console.log(
+  live
+    ? "\nPNG-Export über das Live-Frontend erfolgreich."
+    : "\nPNG-Export übersprungen (dafür muss das Frontend mit diesem Projekt geöffnet sein).",
+);
+
+// Optional: Live-Pfad gegen das geöffnete Frontend testen.
+const liveProjectId = process.env.OPENFRAME_LIVE_PROJECT_ID;
+if (liveProjectId) {
+  await call("open_project", { projectId: liveProjectId });
+  const liveFrame = (await call("create_frame", {
+    projectId: liveProjectId,
+    name: "Live Smoke",
+    width: 420,
+    height: 260,
+  })) as { frameId: string } | null;
+  if (liveFrame) {
+    await call("add_node", {
+      type: "card",
+      projectId: liveProjectId,
+      parentId: liveFrame.frameId,
+      name: "Glass Card",
+      x: 32,
+      y: 32,
+      width: 356,
+      height: 196,
+      cornerRadius: 28,
+      fills: [
+        {
+          type: "linear-gradient",
+          angle: 120,
+          stops: [
+            { color: "rgba(255,255,255,0.85)", position: 0 },
+            { color: "rgba(167,139,250,0.55)", position: 1 },
+          ],
+        },
+      ],
+      effects: [
+        { type: "drop-shadow", blur: 40, y: 18, color: "rgba(80,60,180,0.35)" },
+        { type: "inner-shadow", blur: 6, y: 1, color: "rgba(255,255,255,0.6)" },
+        { type: "background-blur", blur: 18 },
+      ],
+    });
+    await call("export_frame", { projectId: liveProjectId, frameId: liveFrame.frameId, format: "png", scale: 2 });
+  }
+}
+
+await client.close();
+console.log("\nSmoke-Test abgeschlossen.");
