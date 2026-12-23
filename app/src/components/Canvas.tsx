@@ -17,6 +17,8 @@ import {
 } from "@openframe/shared";
 import { Maximize2, Minus, Plus } from "lucide-react";
 import { useEditor } from "../store/editor";
+import { insertImageFiles } from "../lib/imageInsert";
+import { measureTextInBrowser } from "../lib/text";
 import { TextEditOverlay } from "./TextEditOverlay";
 
 /* ------------------------------------------------------------------ */
@@ -79,6 +81,7 @@ const TYPE_LABELS: Record<SceneNode["type"], string> = {
   ellipse: "Ellipse",
   text: "Text",
   vector: "Vektor",
+  image: "Bild",
 };
 
 const DEFAULT_SIZE: Record<DrawTool, [number, number]> = {
@@ -124,7 +127,10 @@ export function Canvas() {
 
   /* ------------------------------- Render ------------------------------- */
 
-  const markup = useMemo(() => (page ? renderPageMarkup(page, "cv") : { markup: "", defs: "" }), [page]);
+  const markup = useMemo(
+    () => (page ? renderPageMarkup(page, "cv", measureTextInBrowser) : { markup: "", defs: "" }),
+    [page],
+  );
 
   const selectedNodes = useMemo(() => {
     if (!page) return [];
@@ -278,10 +284,92 @@ export function Canvas() {
     fitViewRef.current = fitView;
   });
 
+  const zoomToSelection = () => {
+    const el = containerRef.current;
+    const state = useEditor.getState();
+    const doc = state.doc;
+    if (!el || !doc || !state.selection.length) return;
+    const activePage = getActivePage(doc);
+    const bounds = unionBounds(
+      state.selection
+        .map((id) => nodeBoundsById(activePage.children, id))
+        .filter((b): b is Bounds => b !== null),
+    );
+    if (!bounds) return;
+    const rect = el.getBoundingClientRect();
+    const pad = 100;
+    const nextZoom = Math.max(
+      0.05,
+      Math.min(
+        4,
+        Math.min(
+          (rect.width - pad * 2) / Math.max(1, bounds.width),
+          (rect.height - pad * 2) / Math.max(1, bounds.height),
+        ),
+      ),
+    );
+    state.setViewport(nextZoom, {
+      x: rect.width / 2 - (bounds.x + bounds.width / 2) * nextZoom,
+      y: rect.height / 2 - (bounds.y + bounds.height / 2) * nextZoom,
+    });
+  };
+
+  const zoomSelectionRef = useRef(zoomToSelection);
+  useEffect(() => {
+    zoomSelectionRef.current = zoomToSelection;
+  });
+
   useEffect(() => {
     const onFit = () => fitViewRef.current();
+    const onZoomSelection = () => zoomSelectionRef.current();
     window.addEventListener("openframe:fit", onFit);
-    return () => window.removeEventListener("openframe:fit", onFit);
+    window.addEventListener("openframe:zoom-selection", onZoomSelection);
+    return () => {
+      window.removeEventListener("openframe:fit", onFit);
+      window.removeEventListener("openframe:zoom-selection", onZoomSelection);
+    };
+  }, []);
+
+  // Viewport-Größe für Einfüge-Positionen und Zoom-Shortcuts
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => useEditor.getState().setViewportSize({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Einfügen: Bild aus der Zwischenablage oder kopierte Nodes
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const items = Array.from(event.clipboardData?.items ?? []);
+      const files = items
+        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      if (files.length) {
+        event.preventDefault();
+        void insertImageFiles(files);
+        return;
+      }
+      if (useEditor.getState().clipboard.length) {
+        event.preventDefault();
+        useEditor.getState().pasteClipboard();
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
   }, []);
 
   useEffect(() => {
@@ -443,12 +531,22 @@ export function Canvas() {
         ids = selection;
       }
 
+      // Alt+Ziehen dupliziert die Auswahl und verschiebt die Kopie.
+      let pushed = false;
+      if (event.altKey) {
+        useEditor.getState().duplicateSelected();
+        ids = useEditor.getState().selection;
+        pushed = true;
+      }
+
+      const freshDoc = useEditor.getState().doc;
+      const freshPage = freshDoc ? getActivePage(freshDoc) : page;
       const initial = new Map<string, { x: number; y: number }>();
       for (const id of ids) {
-        const node = findNode(page.children, id);
+        const node = findNode(freshPage.children, id);
         if (node) initial.set(id, { x: node.x, y: node.y });
       }
-      dragRef.current = { mode: "move", start: world, initial, pushed: false };
+      dragRef.current = { mode: "move", start: world, initial, pushed };
       setActiveMode("move");
       return;
     }
@@ -612,6 +710,17 @@ export function Canvas() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onDoubleClick={onDoubleClick}
+        onDragOver={(event) => {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
+          if (!files.length) return;
+          const world = toWorld(event.clientX, event.clientY);
+          void insertImageFiles(files, world);
+        }}
         className="absolute inset-0 touch-none select-none bg-canvas"
         style={{ cursor }}
       >

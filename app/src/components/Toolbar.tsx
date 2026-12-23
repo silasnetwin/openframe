@@ -5,20 +5,23 @@ import {
   Check,
   ChevronDown,
   Circle,
+  Copy,
   FileJson,
   Frame,
   Hand,
-  Image,
+  Image as ImageIcon,
   MousePointer2,
   Pencil,
   Plus,
   Redo2,
   Square,
+  Trash2,
   Type,
   Undo2,
 } from "lucide-react";
 import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
+import { insertImageFiles } from "../lib/imageInsert";
 
 /* ------------------------------------------------------------------ */
 /* Logo                                                                */
@@ -54,10 +57,14 @@ function ProjectMenu() {
   const switchProject = useEditor((s) => s.switchProject);
   const createProject = useEditor((s) => s.createProject);
   const renameProject = useEditor((s) => s.renameProject);
+  const duplicateProject = useEditor((s) => s.duplicateProject);
+  const removeProject = useEditor((s) => s.removeProject);
   const refreshProjects = useEditor((s) => s.refreshProjects);
 
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -79,7 +86,7 @@ function ProjectMenu() {
           defaultValue={doc.name}
           onBlur={(event) => {
             const value = event.target.value.trim();
-            if (value && value !== doc.name) renameProject(value);
+            if (value && value !== doc.name) void renameProject(value);
             setRenaming(false);
           }}
           onKeyDown={(event) => {
@@ -115,27 +122,102 @@ function ProjectMenu() {
       {open && (
         <div className="fade-in absolute left-0 top-full z-50 mt-1 w-72 rounded-lg border border-line bg-panel p-1.5 shadow-2xl shadow-black/40">
           <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-faint">Projekte</div>
-          <div className="max-h-64 overflow-y-auto">
+          <div className="max-h-72 overflow-y-auto">
             {projects.map((project) => (
-              <button
+              <div
                 key={project.id}
-                onClick={() => {
-                  setOpen(false);
-                  if (project.id !== projectId) void switchProject(project.id);
-                }}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition-colors ${
-                  project.id === projectId ? "bg-accent-soft text-text" : "text-muted hover:bg-panel-3 hover:text-text"
+                className={`group flex items-center gap-1 rounded-lg px-1 transition-colors ${
+                  project.id === projectId ? "bg-accent-soft" : "hover:bg-panel-3"
                 }`}
               >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{project.name}</span>
-                  <span className="block text-[9px] text-faint">
-                    {relativeDate(project.updatedAt)}
-                    {project.nodeCount !== undefined ? ` · ${project.nodeCount} Objekte` : ""}
+                {renamingId === project.id ? (
+                  <input
+                    autoFocus
+                    defaultValue={project.name}
+                    onClick={(event) => event.stopPropagation()}
+                    onBlur={(event) => {
+                      const value = event.target.value.trim();
+                      if (value && value !== project.name) void renameProject(value);
+                      setRenamingId(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                      if (event.key === "Escape") {
+                        event.currentTarget.value = project.name;
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    className="my-1 h-7 min-w-0 flex-1 rounded border border-accent/60 bg-panel-2 px-1.5 text-[11px] text-text outline-none"
+                  />
+                ) : (
+                  <button
+                    onClick={() => {
+                      setOpen(false);
+                      if (project.id !== projectId) void switchProject(project.id);
+                    }}
+                    className={`flex min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-left text-[11px] ${
+                      project.id === projectId ? "text-text" : "text-muted group-hover:text-text"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{project.name}</span>
+                      <span className="block text-[9px] text-faint">
+                        {relativeDate(project.updatedAt)}
+                        {project.nodeCount !== undefined ? ` · ${project.nodeCount} Objekte` : ""}
+                      </span>
+                    </span>
+                    {project.id === projectId && <Check className="h-3 w-3 shrink-0 text-accent" />}
+                  </button>
+                )}
+
+                {confirmDeleteId === project.id ? (
+                  <span className="flex shrink-0 items-center gap-1 pr-1">
+                    <button
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setOpen(false);
+                        void removeProject(project.id);
+                      }}
+                      className="rounded bg-danger px-1.5 py-0.5 text-[9px] font-medium text-white"
+                    >
+                      Löschen
+                    </button>
+                    <button
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded px-1 py-0.5 text-[9px] text-muted hover:text-text"
+                    >
+                      Abbrechen
+                    </button>
                   </span>
-                </span>
-                {project.id === projectId && <Check className="h-3 w-3 shrink-0 text-accent" />}
-              </button>
+                ) : (
+                  <span className="flex shrink-0 items-center gap-0.5 pr-1 opacity-0 transition-opacity group-hover:opacity-100">
+                    <button
+                      title="Umbenennen"
+                      onClick={() => setRenamingId(project.id)}
+                      className="flex h-5 w-5 items-center justify-center rounded text-faint hover:bg-panel-2 hover:text-text"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      title="Duplizieren"
+                      onClick={() => {
+                        setOpen(false);
+                        void duplicateProject(project.id);
+                      }}
+                      className="flex h-5 w-5 items-center justify-center rounded text-faint hover:bg-panel-2 hover:text-text"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                    <button
+                      title="Löschen"
+                      onClick={() => setConfirmDeleteId(project.id)}
+                      className="flex h-5 w-5 items-center justify-center rounded text-faint hover:bg-panel-2 hover:text-danger"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
             ))}
           </div>
           <div className="my-1 h-px bg-line" />
@@ -209,6 +291,40 @@ const TOOLS: Array<{ tool: Tool; icon: ReactNode; shortcut: string; label: strin
   { tool: "hand", icon: <Hand className="h-3.5 w-3.5" />, shortcut: "H", label: "Hand" },
 ];
 
+function ImageToolButton() {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const open = () => inputRef.current?.click();
+    window.addEventListener("openframe:insert-image", open);
+    return () => window.removeEventListener("openframe:insert-image", open);
+  }, []);
+
+  return (
+    <>
+      <button
+        onClick={() => inputRef.current?.click()}
+        title="Bild einfügen (I)"
+        className="flex h-7 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-panel-3 hover:text-text"
+      >
+        <ImageIcon className="h-3.5 w-3.5" />
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (files.length) void insertImageFiles(files);
+          event.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
 function ToolGroup() {
   const tool = useEditor((s) => s.tool);
   const setTool = useEditor((s) => s.setTool);
@@ -227,6 +343,8 @@ function ToolGroup() {
           {entry.icon}
         </button>
       ))}
+      <div className="mx-0.5 h-4 w-px bg-line" />
+      <ImageToolButton />
     </div>
   );
 }
@@ -246,10 +364,10 @@ function ExportButtons() {
     return { doc, page, node };
   };
 
-  const exportSvg = () => {
+  const exportSvg = async () => {
     const target = getTarget();
     if (!target) return;
-    const { svg } = target.node ? nodeSvg(target.node, 2) : pageSvg(target.page, 2);
+    const { svg } = target.node ? await nodeSvg(target.node, 2) : await pageSvg(target.page, 2);
     downloadText(`${slugify(target.node?.name ?? target.doc.name)}.svg`, svg, "image/svg+xml");
   };
 
@@ -258,7 +376,7 @@ function ExportButtons() {
     if (!target || busy) return;
     setBusy(true);
     try {
-      const { svg } = target.node ? nodeSvg(target.node, 2) : pageSvg(target.page, 2);
+      const { svg } = target.node ? await nodeSvg(target.node, 2) : await pageSvg(target.page, 2);
       const { dataUrl } = await rasterizeSvg(svg);
       downloadDataUrl(`${slugify(target.node?.name ?? target.doc.name)}.png`, dataUrl);
     } catch (error) {
@@ -278,7 +396,7 @@ function ExportButtons() {
 
   return (
     <div className="flex items-center gap-0.5">
-      <button onClick={exportSvg} title="Als SVG exportieren" className={buttonClass}>
+      <button onClick={() => void exportSvg()} title="Als SVG exportieren" className={buttonClass}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M4 4h6l3 4 3-4h4" />
           <path d="M4 20h6l3-4 3 4h4" />
@@ -286,7 +404,7 @@ function ExportButtons() {
         </svg>
       </button>
       <button onClick={() => void exportPng()} disabled={busy} title="Als PNG exportieren (2×)" className={buttonClass}>
-        <Image className="h-3.5 w-3.5" />
+        <ImageIcon className="h-3.5 w-3.5" />
       </button>
       <button onClick={exportJson} title="Als JSON exportieren" className={buttonClass}>
         <FileJson className="h-3.5 w-3.5" />

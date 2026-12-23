@@ -32,14 +32,17 @@ Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official 
 
 ### 🎨 Figma-Style Editor
 - Infinite canvas with cursor-anchored zoom, pan, marquee selection, drag & drop and resize handles.
-- Nested frames, groups, rectangles, ellipses, text and SVG/vector nodes.
+- Nested frames, groups, rectangles, ellipses, text, SVG/vector nodes and **images** (drag & drop, paste, upload or MCP).
+- Frame presets for thumbnails & social posts, app icons and UI devices – one click while the frame tool is active.
+- Real multi-line text wrapping with font metrics, weights 300–900, letter spacing, line height and alignment.
 - Solid, linear and radial gradients; inside/center/outside strokes (light edges); per-corner radii.
 - Drop shadows, inner shadows, layer blur and acrylic background blur.
 - Figma-dark UI with blue selection frames, frame titles and drill-down selection (double-click or Ctrl/Cmd+click).
+- Header project management: switch, rename, duplicate and delete projects (with confirmation).
 - Export as SVG, PNG (2×) or JSON.
 
 ### 🤖 AI-Native MCP Server
-- Built-in MCP server over stdio (`server/src/mcp.ts`) with 10 design tools.
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 11 design tools.
 - Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
 - Works headless too: without the editor, the server applies changes directly to the project file.
 - Export frames as high-resolution SVG or PNG straight from the agent.
@@ -60,7 +63,22 @@ npm run dev
 | http://localhost:5173 | Editor UI (Vite) |
 | http://127.0.0.1:4321 | REST API, WebSocket bridge and MCP backend |
 
-The app creates a starter project on first launch. Draw with `V` (select), `F` (frame), `R` (rectangle), `O` (ellipse), `T` (text) – or let an AI agent do it.
+The app creates a starter project on first launch. Draw with `V` (select), `F` (frame), `R` (rectangle), `O` (ellipse), `T` (text) or insert images with `I` – or let an AI agent do it.
+
+### Keyboard shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Tools | `V` select · `F` frame · `R` rectangle · `O` ellipse · `T` text |
+| Insert image | `I` (or drag & drop / paste an image) |
+| Fit canvas / zoom to selection | `Shift+1` / `Shift+2` |
+| Copy / paste nodes or images | `Strg+C` / `Strg+V` |
+| Duplicate selection | `Strg+D` or `Alt`+drag |
+| Nudge selection (1 px / 10 px) | Arrow keys / `Shift`+arrow keys |
+| Delete selection | `Entf` / `Backspace` |
+| Undo / redo | `Strg+Z` / `Strg+Shift+Z` |
+| Select all | `Strg+A` |
+| Edit selected text | `Enter` or double-click |
 
 Production build (single port, no Vite):
 
@@ -161,6 +179,7 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `get_document` | Read the full scene graph as JSON |
 | `create_frame` | Add a frame/artboard to the active page |
 | `add_node` | Add frame, rectangle, ellipse, text, vector, group or card – with fills, gradients, effects, radius and text |
+| `add_image` | Add an image from a local file path, data URL or Base64 (stored under `projects/assets`) |
 | `update_node` | Patch node properties (nested objects merge, arrays replace) |
 | `delete_node` | Delete a node and all of its children |
 | `add_page` | Add a page to the project |
@@ -179,7 +198,7 @@ OpenFrame/
 ├─ app/       React 19 editor UI: canvas, layers, inspector, toolbar
 ├─ server/    Fastify API, WebSocket hub, project storage, MCP server
 ├─ shared/    Scene-graph model, ops, geometry, SVG renderer
-├─ projects/  Local .openframe.json design files
+├─ projects/  Local .openframe.json design files + assets/ (images)
 ├─ exports/   Generated SVG/PNG exports
 └─ opencode.json
 ```
@@ -205,12 +224,12 @@ OpenFrame/
 
 - **Background blur** is rendered in the live editor via `backdrop-filter`; it is omitted from SVG/PNG exports (SVG has no backdrop access).
 - **Auto layout** stores flex properties and arranges children on demand – it does not reflow continuously.
-- **Text** wraps on explicit newlines only, not at the node width.
+- **Text wrapping** uses exact canvas metrics in the browser; headless exports approximate glyph widths.
 - **Rotated nodes** show axis-aligned selection boxes.
+- **Images** are stored under `projects/assets` and served by the local server; standalone exports inline them automatically.
 - **Single-user editing**: the WebSocket link synchronizes AI agents, not multiple human collaborators.
-- **No bitmap/image nodes** yet.
 
-Planned: multiplayer collaboration, image/asset nodes, components & variants, a plugin API, and more MCP tools (batch operations, comments).
+Planned: multiplayer collaboration, components & variants, a plugin API, and more MCP tools (batch operations, comments).
 
 ## License
 

@@ -25,6 +25,10 @@ interface EditorState {
   liveConnected: boolean;
   /** Node, auf den nach dem Laden zentriert werden soll (?frame=<id>). */
   focusNodeId: string | null;
+  /** Größe des Canvas-Viewports in CSS-Pixeln (für Einfüge-Positionen). */
+  viewportSize: { width: number; height: number };
+  /** Interner Node-Zwischenablage-Speicher für Strg+C/Strg+V. */
+  clipboard: SceneNode[];
   past: OpenFrameDocument[];
   future: OpenFrameDocument[];
 
@@ -34,7 +38,9 @@ interface EditorState {
   refreshProjects: () => Promise<void>;
   switchProject: (id: string) => Promise<void>;
   createProject: (name: string) => Promise<void>;
-  renameProject: (name: string) => void;
+  renameProject: (name: string) => Promise<void>;
+  duplicateProject: (id: string) => Promise<void>;
+  removeProject: (id: string) => Promise<void>;
 
   setSelection: (ids: string[]) => void;
   toggleSelection: (id: string) => void;
@@ -44,6 +50,9 @@ interface EditorState {
   setLiveConnected: (connected: boolean) => void;
   setActivePage: (pageId: string) => void;
   setFocusNode: (id: string | null) => void;
+  setViewportSize: (size: { width: number; height: number }) => void;
+  copySelected: () => void;
+  pasteClipboard: () => void;
 
   pushHistory: () => void;
   commit: (updater: (doc: OpenFrameDocument) => OpenFrameDocument) => void;
@@ -128,6 +137,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   saveState: "idle",
   liveConnected: false,
   focusNodeId: null,
+  viewportSize: { width: 0, height: 0 },
+  clipboard: [],
   past: [],
   future: [],
 
@@ -225,11 +236,48 @@ export const useEditor = create<EditorState>((set, get) => ({
     await get().refreshProjects();
   },
 
-  renameProject: (name) => {
-    const doc = get().doc;
-    if (!doc) return;
-    get().mutateSilent((d) => ({ ...d, name }));
-    set({ projects: get().projects.map((p) => (p.id === doc.id ? { ...p, name } : p)) });
+  renameProject: async (name) => {
+    const { doc, projectId } = get();
+    if (!doc || !projectId) return;
+    try {
+      const { project } = await api.renameProject(projectId, name);
+      set((state) => ({
+        doc: state.doc ? { ...state.doc, name: project.name } : state.doc,
+        projects: state.projects.map((p) => (p.id === projectId ? project : p)),
+      }));
+    } catch (error) {
+      console.error("[openframe] Umbenennen fehlgeschlagen", error);
+    }
+  },
+
+  duplicateProject: async (id) => {
+    try {
+      const copy = await api.duplicateProject(id);
+      get().openProject(copy);
+      await get().refreshProjects();
+    } catch (error) {
+      console.error("[openframe] Duplizieren fehlgeschlagen", error);
+    }
+  },
+
+  removeProject: async (id) => {
+    try {
+      await api.deleteProject(id);
+      const remaining = await api.listProjects();
+      set({ projects: remaining });
+      if (id === get().projectId) {
+        if (remaining.length) {
+          const doc = await api.getProject(remaining[0]!.id);
+          get().openProject(doc);
+        } else {
+          const doc = await api.createProject("Unbenannt");
+          get().openProject(doc);
+        }
+        await get().refreshProjects();
+      }
+    } catch (error) {
+      console.error("[openframe] Löschen fehlgeschlagen", error);
+    }
   },
 
   setSelection: (ids) => set({ selection: ids }),
@@ -240,6 +288,25 @@ export const useEditor = create<EditorState>((set, get) => ({
   setTool: (tool) => set({ tool }),
   setViewport: (zoom, pan) => set({ zoom, pan }),
   setFocusNode: (id) => set({ focusNodeId: id }),
+  setViewportSize: (size) => set({ viewportSize: size }),
+
+  copySelected: () => {
+    const { doc, selection } = get();
+    if (!doc || !selection.length) return;
+    const page = getActivePage(doc);
+    const nodes = selection
+      .map((id) => findNode(page.children, id))
+      .filter((node): node is SceneNode => node !== null);
+    if (nodes.length) set({ clipboard: structuredClone(nodes) });
+  },
+
+  pasteClipboard: () => {
+    const { clipboard } = get();
+    if (!clipboard.length) return;
+    const copies = clipboard.map((node) => cloneNode(node, 24));
+    get().commit((doc) => applyOps(doc, copies.map((node) => ({ op: "add_node", node, parentId: null }))));
+    set({ selection: copies.map((node) => node.id) });
+  },
   setEditingText: (id) => set({ editingTextId: id }),
   setLiveConnected: (connected) => set({ liveConnected: connected }),
 

@@ -1,5 +1,6 @@
 import type { OpenFrameDocument, Page, SceneNode } from "@openframe/shared";
 import { renderNodeSvg, renderPageSvg } from "@openframe/shared";
+import { measureTextInBrowser } from "./text";
 
 export function slugify(name: string): string {
   return (
@@ -34,13 +35,46 @@ export function downloadDataUrl(filename: string, dataUrl: string): void {
   link.click();
 }
 
-/** Rendert eine Node (Frame o.ä.) als eigenständiges SVG. */
-export function nodeSvg(node: SceneNode, scale = 2) {
-  return renderNodeSvg(node, { scale, padding: 0 });
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
-export function pageSvg(page: Page, scale = 2) {
-  return renderPageSvg(page, { scale, padding: 48 });
+/** Ersetzt lokale Asset-Referenzen durch Data-URLs, damit Exporte eigenständig sind. */
+async function inlineAssets(node: SceneNode): Promise<SceneNode> {
+  const copy: SceneNode = { ...node };
+  if (copy.type === "image" && copy.image?.src.startsWith("/api/assets/")) {
+    try {
+      const response = await fetch(copy.image.src);
+      if (response.ok) {
+        const dataUrl = await blobToDataUrl(await response.blob());
+        copy.image = { ...copy.image, src: dataUrl };
+      }
+    } catch {
+      /* Referenz bleibt */
+    }
+  }
+  if (node.children) copy.children = await Promise.all(node.children.map(inlineAssets));
+  return copy;
+}
+
+async function inlinePage(page: Page): Promise<Page> {
+  return { ...page, children: await Promise.all(page.children.map(inlineAssets)) };
+}
+
+/** Rendert eine Node als eigenständiges SVG (Assets eingebettet, exakte Textmessung). */
+export async function nodeSvg(node: SceneNode, scale = 2) {
+  const prepared = await inlineAssets(node);
+  return renderNodeSvg(prepared, { scale, padding: 0, measureText: measureTextInBrowser });
+}
+
+export async function pageSvg(page: Page, scale = 2) {
+  const prepared = await inlinePage(page);
+  return renderPageSvg(prepared, { scale, padding: 48, measureText: measureTextInBrowser });
 }
 
 /** SVG-String im Browser zu einem PNG rastern. */

@@ -396,7 +396,7 @@ const server = new McpServer(
   { name: "openframe", version: "0.1.0" },
   {
     instructions:
-      "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
+      "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node (oder add_image für Bilder) für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
       nodeModelHint,
   },
 );
@@ -587,6 +587,106 @@ server.registerTool(
         y: node.y,
         width: node.width,
         height: node.height,
+        projectUrl: projectUrl(projectId),
+      };
+    }),
+);
+
+server.registerTool(
+  "add_image",
+  {
+    title: "Bild hinzufügen",
+    description:
+      "Fügt ein Bild (Screenshot, Logo, Freisteller) als image-Node hinzu. src akzeptiert einen lokalen Dateipfad, eine Data-URL oder Base64. " +
+      "Die Datei wird unter ./projects/assets gespeichert und im Dokument referenziert." +
+      linkHint,
+    inputSchema: {
+      projectId: projectIdSchema,
+      parentId: z.string().optional().describe("ID des Eltern-Frames. Ohne Angabe auf Seitenebene."),
+      src: z.string().describe("Lokaler Dateipfad, Data-URL (data:image/png;base64,...) oder Base64"),
+      name: z.string().optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().positive().optional(),
+      height: z.number().positive().optional(),
+      fit: z.enum(["fill", "contain", "cover"]).optional(),
+      cornerRadius: cornerInput.optional(),
+      effects: z.array(effectInput).optional(),
+      opacity: z.number().min(0).max(1).optional(),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await ensureBackend();
+
+      let buffer: Buffer;
+      let filename = args.name ? `${args.name}.png` : "image.png";
+
+      if (/^https?:\/\//i.test(args.src) || args.src.startsWith("/api/assets/")) {
+        const node = nodeFromInput({
+          type: "image",
+          name: args.name ?? "Bild",
+          x: args.x ?? 0,
+          y: args.y ?? 0,
+          width: args.width ?? 320,
+          height: args.height ?? 200,
+          fit: args.fit ?? "cover",
+          cornerRadius: args.cornerRadius,
+          effects: args.effects,
+          opacity: args.opacity,
+          image: { src: args.src, fit: args.fit ?? "cover" },
+        });
+        await bridge.request({ kind: "apply_ops", projectId, ops: [{ op: "add_node", node, parentId: args.parentId ?? null }] });
+        return { projectId, nodeId: node.id, src: args.src, projectUrl: projectUrl(projectId) };
+      }
+
+      if (args.src.startsWith("data:")) {
+        const match = /^data:([^;,]+)(;base64)?,([\s\S]*)$/.exec(args.src);
+        if (!match) throw new Error("Ungültige Data-URL");
+        const mime = match[1]!;
+        const payload = match[3]!;
+        buffer = match[2] ? Buffer.from(payload, "base64") : Buffer.from(decodeURIComponent(payload), "utf8");
+        const ext = (mime.split("/")[1] ?? "png").split("+")[0];
+        filename = `${args.name ?? "image"}.${ext}`;
+      } else if (/^[A-Za-z0-9+/=\s]+$/.test(args.src) && args.src.length > 64 && !path.isAbsolute(args.src)) {
+        buffer = Buffer.from(args.src, "base64");
+      } else {
+        const resolved = path.resolve(args.src);
+        buffer = await fs.readFile(resolved);
+        if (!args.name) filename = path.basename(resolved);
+      }
+
+      const response = await fetch(`${SERVER_URL}/api/assets`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ filename, data: buffer.toString("base64") }),
+      });
+      if (!response.ok) {
+        throw new Error(`Asset-Upload fehlgeschlagen (${response.status}): ${await response.text()}`);
+      }
+      const asset = (await response.json()) as { url: string; file: string };
+
+      const node = nodeFromInput({
+        type: "image",
+        name: args.name ?? "Bild",
+        x: args.x ?? 0,
+        y: args.y ?? 0,
+        width: args.width ?? 320,
+        height: args.height ?? 200,
+        fit: args.fit ?? "cover",
+        cornerRadius: args.cornerRadius,
+        effects: args.effects,
+        opacity: args.opacity,
+        image: { src: asset.url, fit: args.fit ?? "cover" },
+      });
+      await bridge.request({ kind: "apply_ops", projectId, ops: [{ op: "add_node", node, parentId: args.parentId ?? null }] });
+
+      return {
+        projectId,
+        nodeId: node.id,
+        asset: asset.file,
+        src: asset.url,
         projectUrl: projectUrl(projectId),
       };
     }),

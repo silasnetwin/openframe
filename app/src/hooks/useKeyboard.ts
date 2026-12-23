@@ -61,6 +61,11 @@ export function useKeyboardShortcuts(): void {
           if (doc) state.setSelection(getActivePage(doc).children.map((node) => node.id));
           return;
         }
+        if (key === "c") {
+          event.preventDefault();
+          state.copySelected();
+          return;
+        }
         return;
       }
 
@@ -90,6 +95,16 @@ export function useKeyboardShortcuts(): void {
       if (event.shiftKey && (event.code === "Digit1" || event.key === "!")) {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent("openframe:fit"));
+        return;
+      }
+      if (event.shiftKey && event.code === "Digit2") {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("openframe:zoom-selection"));
+        return;
+      }
+
+      if (key === "i") {
+        window.dispatchEvent(new CustomEvent("openframe:insert-image"));
         return;
       }
 

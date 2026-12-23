@@ -35,6 +35,27 @@ export const api = {
       body: JSON.stringify(doc),
     }),
 
+  renameProject: (id: string, name: string): Promise<{ ok: boolean; project: ProjectSummary }> =>
+    request(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ name }),
+    }),
+
+  duplicateProject: (id: string, name?: string): Promise<OpenFrameDocument> =>
+    request(`/api/projects/${encodeURIComponent(id)}/duplicate`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ name }),
+    }),
+
   deleteProject: (id: string): Promise<{ ok: boolean }> =>
     request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  uploadAsset: (filename: string, data: string): Promise<{ file: string; url: string }> =>
+    request("/api/assets", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ filename, data }),
+    }),
 };

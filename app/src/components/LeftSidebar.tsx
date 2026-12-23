@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { SceneNode } from "@openframe/shared";
 import { applyOps, createPage, getActivePage } from "@openframe/shared";
-import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Layers, PenTool, Plus, Square, Trash2, Type } from "lucide-react";
+import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Image as ImageIcon, Layers, PenTool, Plus, Square, Trash2, Type } from "lucide-react";
 import { useEditor } from "../store/editor";
 
 const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
@@ -11,6 +11,7 @@ const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
   ellipse: <Circle className="h-3 w-3" />,
   text: <Type className="h-3 w-3" />,
   vector: <PenTool className="h-3 w-3" />,
+  image: <ImageIcon className="h-3 w-3" />,
 };
 
 /* ------------------------------------------------------------------ */

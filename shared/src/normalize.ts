@@ -130,6 +130,9 @@ export interface NodeInput {
   effects?: unknown[];
   text?: unknown;
   svg?: string;
+  image?: { src?: string; fit?: "fill" | "contain" | "cover" };
+  src?: string;
+  fit?: "fill" | "contain" | "cover";
 }
 
 export function nodeFromInput(input: NodeInput): SceneNode {
@@ -196,6 +199,12 @@ export function nodeFromInput(input: NodeInput): SceneNode {
   if (effects) overrides.effects = effects;
   if (input.svg !== undefined) overrides.svg = input.svg;
   else if (type === "vector") overrides.svg = DEFAULT_VECTOR_SVG;
+
+  if (type === "image") {
+    const src = input.image?.src ?? input.src ?? "";
+    const fit = input.image?.fit ?? input.fit ?? "cover";
+    overrides.image = { src, fit };
+  }
 
   if (text) {
     overrides.text = { ...DEFAULT_TEXT, ...text };

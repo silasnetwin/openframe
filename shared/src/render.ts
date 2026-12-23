@@ -22,6 +22,16 @@ function num(value: number): string {
   return String(Math.round(value * 1000) / 1000);
 }
 
+export interface TextMeasureStyle {
+  fontSize: number;
+  fontWeight: number;
+  fontFamily: string;
+  letterSpacing: number;
+}
+
+/** Exakte Textmessung im Browser (Canvas), Näherung serverseitig. */
+export type TextMeasurer = (text: string, style: TextMeasureStyle) => number;
+
 interface RenderCtx {
   defs: string[];
   prefix: string;
@@ -31,13 +41,14 @@ interface RenderCtx {
    * backdrop-filter gerendert werden. Exporte bleiben reines SVG.
    */
   interactive: boolean;
+  measureText?: TextMeasurer;
 }
 
 let renderCount = 0;
 
-function createCtx(prefix = "of", interactive = false): RenderCtx {
+function createCtx(prefix = "of", interactive = false, measureText?: TextMeasurer): RenderCtx {
   renderCount += 1;
-  return { defs: [], prefix: `${prefix}${renderCount}`, seq: 0, interactive };
+  return { defs: [], prefix: `${prefix}${renderCount}`, seq: 0, interactive, measureText };
 }
 
 function nextId(ctx: RenderCtx, kind: string): string {
@@ -212,9 +223,58 @@ const TEXT_FALLBACK: TextProps = {
   verticalAlign: "top",
 };
 
+function approximateTextWidth(text: string, style: TextMeasureStyle): number {
+  let em = 0;
+  for (const ch of text) {
+    if ("il.,'!:;|".includes(ch)) em += 0.3;
+    else if ("mwMW@%".includes(ch)) em += 0.85;
+    else if (ch === " ") em += 0.3;
+    else if (ch >= "A" && ch <= "Z") em += 0.64;
+    else em += 0.54;
+  }
+  return em * style.fontSize + Math.max(0, text.length - 1) * style.letterSpacing;
+}
+
+function wrapText(
+  content: string,
+  maxWidth: number,
+  measure: (text: string) => number,
+): string[] {
+  const result: string[] = [];
+  for (const paragraph of content.split("\n")) {
+    if (!paragraph) {
+      result.push("");
+      continue;
+    }
+    if (maxWidth <= 1) {
+      result.push(paragraph);
+      continue;
+    }
+    let line = "";
+    for (const word of paragraph.split(" ")) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && measure(candidate) > maxWidth) {
+        result.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    result.push(line);
+  }
+  return result.length ? result : [""];
+}
+
 function renderText(node: SceneNode, ctx: RenderCtx): string {
   const t = node.text ?? TEXT_FALLBACK;
-  const lines = t.content.length ? t.content.split("\n") : [""];
+  const style: TextMeasureStyle = {
+    fontSize: t.fontSize,
+    fontWeight: t.fontWeight,
+    fontFamily: t.fontFamily,
+    letterSpacing: t.letterSpacing,
+  };
+  const measure = (text: string) => (ctx.measureText ?? approximateTextWidth)(text, style);
+  const lines = t.content.length ? wrapText(t.content, node.width, measure) : [""];
   const lineHeight = t.fontSize * t.lineHeight;
   const totalHeight = lines.length * lineHeight;
 
@@ -257,6 +317,25 @@ function unwrapSvg(markup: string): { inner: string; viewBox?: string } {
   return { inner: match[2] ?? "", viewBox };
 }
 
+function renderImage(node: SceneNode, ctx: RenderCtx): string {
+  const image = node.image;
+  if (!image?.src) {
+    return shapeElement(
+      node,
+      `fill="#26262b" stroke="#4a4a52" stroke-width="1" stroke-dasharray="4 4"`,
+    );
+  }
+  const preserve =
+    image.fit === "fill" ? "none" : image.fit === "contain" ? "xMidYMid meet" : "xMidYMid slice";
+  const hasRadius =
+    node.cornerRadius.topLeft > 0 ||
+    node.cornerRadius.topRight > 0 ||
+    node.cornerRadius.bottomRight > 0 ||
+    node.cornerRadius.bottomLeft > 0;
+  const clipId = hasRadius ? ensureClip(node, ctx) : null;
+  return `<image x="0" y="0" width="${num(node.width)}" height="${num(node.height)}" href="${escapeXml(image.src)}" preserveAspectRatio="${preserve}"${clipId ? ` clip-path="url(#${clipId})"` : ""}/>`;
+}
+
 function renderVector(node: SceneNode): string {
   const raw = sanitizeSvg(node.svg ?? "");
   if (!raw) return "";
@@ -291,6 +370,8 @@ export function renderNode(node: SceneNode, ctx: RenderCtx): string {
 
   if (node.type === "text") {
     parts.push(renderText(node, ctx));
+  } else if (node.type === "image") {
+    parts.push(renderImage(node, ctx));
   } else if (node.type === "vector") {
     parts.push(renderVector(node));
   } else if (node.type === "group") {
@@ -339,8 +420,8 @@ export interface PageMarkup {
   defs: string;
 }
 
-export function renderPageMarkup(page: Page, prefix = "page"): PageMarkup {
-  const ctx = createCtx(prefix, true);
+export function renderPageMarkup(page: Page, prefix = "page", measureText?: TextMeasurer): PageMarkup {
+  const ctx = createCtx(prefix, true, measureText);
   const markup = page.children.map((node) => renderNode(node, ctx)).join("");
   return { markup, defs: ctx.defs.join("") };
 }
@@ -351,10 +432,13 @@ export interface RenderedSvg {
   height: number;
 }
 
-export function renderNodeSvg(node: SceneNode, opts: { scale?: number; padding?: number; background?: string } = {}): RenderedSvg {
+export function renderNodeSvg(
+  node: SceneNode,
+  opts: { scale?: number; padding?: number; background?: string; measureText?: TextMeasurer } = {},
+): RenderedSvg {
   const scale = Math.max(0.1, opts.scale ?? 1);
   const pad = Math.max(0, opts.padding ?? 0);
-  const ctx = createCtx("exp");
+  const ctx = createCtx("exp", false, opts.measureText);
   const clone: SceneNode = { ...node, x: 0, y: 0 };
   const body = renderNode(clone, ctx);
   const w = Math.max(1, node.width);
@@ -370,11 +454,11 @@ export function renderNodeSvg(node: SceneNode, opts: { scale?: number; padding?:
 
 export function renderPageSvg(
   page: Page,
-  opts: { scale?: number; padding?: number; background?: string } = {},
+  opts: { scale?: number; padding?: number; background?: string; measureText?: TextMeasurer } = {},
 ): RenderedSvg {
   const scale = Math.max(0.1, opts.scale ?? 1);
   const pad = Math.max(0, opts.padding ?? 48);
-  const ctx = createCtx("pg");
+  const ctx = createCtx("pg", false, opts.measureText);
   const body = page.children.map((node) => renderNode(node, ctx)).join("");
   const bounds = unionBounds(page.children.map((node) => absoluteBounds(node))) ?? {
     x: 0,

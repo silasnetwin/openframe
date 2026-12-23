@@ -94,6 +94,32 @@ await call("add_node", {
   text: { content: "Hallo von MCP", fontSize: 28, fontWeight: 600, color: "#ffffff" },
 });
 
+await call("add_image", {
+  parentId: frame.frameId,
+  src: path.resolve(import.meta.dirname, "../../docs/screenshot-editor.png"),
+  name: "Smoke Image",
+  x: 400,
+  y: 40,
+  width: 200,
+  height: 125,
+  fit: "cover",
+  cornerRadius: 12,
+});
+
+await call("add_node", {
+  type: "text",
+  parentId: frame.frameId,
+  x: 40,
+  y: 300,
+  width: 240,
+  text: {
+    content: "Automatischer Textumbruch für lange Überschriften in Thumbnails",
+    fontSize: 24,
+    fontWeight: 800,
+    lineHeight: 1.2,
+  },
+});
+
 const doc = (await call("get_document", { projectId })) as { document: { pages: Array<{ children: unknown[] }> } } | null;
 console.log(`Dokument: ${doc?.document.pages.length} Seite(n), ${doc?.document.pages[0]?.children.length} Root-Node(s)`);
 

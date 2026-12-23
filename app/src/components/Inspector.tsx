@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Bounds, EffectType, Paint, SceneNode } from "@openframe/shared";
-import { allRadius, createEffect, findNode, getActivePage, isUniformRadius, nodeBoundsById, unionBounds } from "@openframe/shared";
+import { allRadius, createEffect, createNode, findNode, getActivePage, isUniformRadius, nodeBoundsById, unionBounds } from "@openframe/shared";
 import {
   AlignCenter,
   AlignLeft,
@@ -9,6 +9,7 @@ import {
   Copy,
   CornerDownRight,
   Frame,
+  Image as ImageIcon,
   Layers,
   PenTool,
   Plus,
@@ -17,6 +18,7 @@ import {
   Type,
 } from "lucide-react";
 import { useEditor } from "../store/editor";
+import { uploadImageFile } from "../lib/imageInsert";
 import { ColorInput, NumberInput, Section, Segmented, SelectInput, Switch } from "./inspector/Controls";
 import { PaintEditor } from "./inspector/PaintEditor";
 import { EFFECT_LABELS, EffectCard } from "./inspector/EffectEditor";
@@ -28,7 +30,36 @@ const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
   ellipse: <Circle className="h-3.5 w-3.5" />,
   text: <Type className="h-3.5 w-3.5" />,
   vector: <PenTool className="h-3.5 w-3.5" />,
+  image: <ImageIcon className="h-3.5 w-3.5" />,
 };
+
+const FRAME_PRESETS: Array<{ group: string; items: Array<{ name: string; width: number; height: number }> }> = [
+  {
+    group: "Thumbnails & Social",
+    items: [
+      { name: "YouTube Thumbnail", width: 1280, height: 720 },
+      { name: "Instagram Post", width: 1080, height: 1080 },
+      { name: "Story / TikTok", width: 1080, height: 1920 },
+      { name: "X / OpenGraph Banner", width: 1200, height: 630 },
+    ],
+  },
+  {
+    group: "App Icons",
+    items: [
+      { name: "Windows / macOS Icon", width: 256, height: 256 },
+      { name: "Windows / macOS Icon HD", width: 1024, height: 1024 },
+      { name: "iOS App Icon", width: 1024, height: 1024 },
+      { name: "Favicon", width: 64, height: 64 },
+    ],
+  },
+  {
+    group: "UI Devices",
+    items: [
+      { name: "Desktop", width: 1440, height: 900 },
+      { name: "Mobile", width: 390, height: 844 },
+    ],
+  },
+];
 
 const FONT_FAMILIES = [
   "Segoe UI",
@@ -56,6 +87,7 @@ function Shell({ children }: { children: ReactNode }) {
 export function Inspector() {
   const doc = useEditor((s) => s.doc);
   const selection = useEditor((s) => s.selection);
+  const tool = useEditor((s) => s.tool);
 
   if (!doc) return null;
   const page = getActivePage(doc);
@@ -63,9 +95,72 @@ export function Inspector() {
     .map((id) => findNode(page.children, id))
     .filter((node): node is SceneNode => node !== null);
 
-  if (nodes.length === 0) return <EmptyInspector />;
+  if (nodes.length === 0) return tool === "frame" ? <FramePresets /> : <EmptyInspector />;
   if (nodes.length > 1) return <MultiInspector nodes={nodes} />;
   return <NodeInspector key={nodes[0]!.id} node={nodes[0]!} />;
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame-Presets (bei aktivem Frame-Werkzeug)                          */
+/* ------------------------------------------------------------------ */
+
+function FramePresets() {
+  const addNode = useEditor((s) => s.addNode);
+  const setTool = useEditor((s) => s.setTool);
+  const setFocusNode = useEditor((s) => s.setFocusNode);
+
+  const createPreset = (preset: { name: string; width: number; height: number }) => {
+    const doc = useEditor.getState().doc;
+    if (!doc) return;
+    const page = getActivePage(doc);
+    const maxBottom = page.children.reduce((max, node) => Math.max(max, node.y + node.height), 0);
+    const frame = createNode("frame", {
+      name: preset.name,
+      width: preset.width,
+      height: preset.height,
+      x: 0,
+      y: page.children.length ? maxBottom + 80 : 0,
+    });
+    addNode(frame, null);
+    setFocusNode(frame.id);
+    window.dispatchEvent(new CustomEvent("openframe:fit"));
+    setTool("select");
+  };
+
+  return (
+    <Shell>
+      <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-3">
+        <div className="flex h-7 w-7 items-center justify-center rounded-md bg-accent-soft text-accent">
+          <Frame className="h-3.5 w-3.5" />
+        </div>
+        <div>
+          <div className="text-[12px] font-medium">Neuer Frame</div>
+          <div className="text-[10px] text-faint">Vorlage wählen oder auf Canvas ziehen</div>
+        </div>
+      </header>
+      <div className="space-y-4 p-3">
+        {FRAME_PRESETS.map((group) => (
+          <div key={group.group}>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-faint">{group.group}</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {group.items.map((item) => (
+                <button
+                  key={item.name}
+                  onClick={() => createPreset(item)}
+                  className="flex flex-col items-start gap-0.5 rounded-lg border border-line bg-panel-2 px-2 py-1.5 text-left transition-colors hover:border-accent/60 hover:bg-accent-soft"
+                >
+                  <span className="w-full truncate text-[11px] text-text">{item.name}</span>
+                  <span className="text-[9px] tabular-nums text-faint">
+                    {item.width} × {item.height}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Shell>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,6 +389,49 @@ function NodeInspector({ node }: { node: SceneNode }) {
         )}
       </Section>
 
+      {node.type === "image" && node.image && (
+        <Section title="Bild">
+          <div className="overflow-hidden rounded-md border border-line bg-panel-2">
+            {node.image.src ? (
+              <img src={node.image.src} alt="" className="max-h-32 w-full object-contain" />
+            ) : (
+              <div className="flex h-20 items-center justify-center text-[10px] text-faint">Kein Bild</div>
+            )}
+          </div>
+          <input
+            value={node.image.src}
+            onChange={(event) => set({ image: { src: event.target.value } })}
+            placeholder="/api/assets/… oder https://…"
+            className="mt-1.5 h-7 w-full rounded-md border border-line bg-panel-2 px-2 text-[10px] text-muted outline-none focus:border-accent/60"
+          />
+          <div className="mt-1.5">
+            <Segmented
+              value={node.image.fit}
+              onChange={(fit) => set({ image: { fit } })}
+              options={[
+                { value: "cover", label: "Füllen" },
+                { value: "contain", label: "Einpassen" },
+                { value: "fill", label: "Strecken" },
+              ]}
+            />
+          </div>
+          <label className="mt-1.5 flex h-7 cursor-pointer items-center justify-center rounded-md border border-dashed border-line text-[10px] text-muted transition-colors hover:border-accent/50 hover:text-accent">
+            Bild ersetzen…
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void uploadImageFile(file).then((src) => set({ image: { src } }));
+              }}
+            />
+          </label>
+        </Section>
+      )}
+
       <Section
         title="Füllung"
         actions={
@@ -414,7 +552,7 @@ function NodeInspector({ node }: { node: SceneNode }) {
             <SelectInput
               value={String(node.text.fontWeight)}
               onChange={(value) => set({ text: { fontWeight: Number(value) } })}
-              options={["300", "400", "500", "600", "700", "800"].map((w) => ({ value: w, label: w }))}
+              options={["300", "400", "500", "600", "700", "800", "900"].map((w) => ({ value: w, label: w }))}
             />
             <NumberInput label="ZH" value={node.text.lineHeight} step={0.05} min={0.5} onChange={(lineHeight) => set({ text: { lineHeight } })} />
             <NumberInput label="LS" value={node.text.letterSpacing} onChange={(letterSpacing) => set({ text: { letterSpacing } })} />

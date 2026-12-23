@@ -141,6 +141,76 @@ export async function createProject(name: string): Promise<OpenFrameDocument> {
   return writeProject(id, doc);
 }
 
+/* ------------------------------------------------------------------ */
+/* Assets (Bilder unter projects/assets)                                */
+/* ------------------------------------------------------------------ */
+
+export const ASSETS_DIR = path.join(PROJECTS_DIR, "assets");
+const ASSET_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+export async function ensureAssetsDir(): Promise<void> {
+  await fs.mkdir(ASSETS_DIR, { recursive: true });
+}
+
+export function assetFilePath(name: string): string {
+  if (!ASSET_PATTERN.test(name) || name.includes("..")) {
+    throw Object.assign(new Error("Ungültiger Asset-Name"), { statusCode: 400 });
+  }
+  return path.join(ASSETS_DIR, name);
+}
+
+export async function saveAsset(originalName: string, data: Buffer): Promise<{ file: string; url: string }> {
+  if (!data.length) throw Object.assign(new Error("Leere Bilddaten"), { statusCode: 400 });
+  await ensureAssetsDir();
+  const ext = path.extname(originalName).toLowerCase().replace(/[^.a-z0-9]/g, "") || ".png";
+  const base =
+    path
+      .basename(originalName, path.extname(originalName))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "asset";
+  const name = `${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${ext}`;
+  await fs.writeFile(path.join(ASSETS_DIR, name), data);
+  return { file: name, url: `/api/assets/${name}` };
+}
+
+export async function readAsset(name: string): Promise<Buffer> {
+  try {
+    return await fs.readFile(assetFilePath(name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error(`Asset ${name} nicht gefunden`), { statusCode: 404 });
+    }
+    throw error;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Projekt-Verwaltung                                                  */
+/* ------------------------------------------------------------------ */
+
+export async function renameProject(id: string, name: string): Promise<OpenFrameDocument> {
+  const clean = name.trim();
+  if (!clean) throw Object.assign(new Error("Projektname darf nicht leer sein"), { statusCode: 400 });
+  const doc = await readProject(id);
+  doc.name = clean;
+  return writeProject(id, doc);
+}
+
+export async function duplicateProject(sourceId: string, name?: string): Promise<OpenFrameDocument> {
+  const source = await readProject(sourceId);
+  const copyName = (name?.trim() || `${source.name} Kopie`).slice(0, 120);
+  const id = await uniqueProjectId(copyName);
+  const copy: OpenFrameDocument = {
+    ...structuredClone(source),
+    id,
+    name: copyName,
+    createdAt: new Date().toISOString(),
+  };
+  return writeProject(id, copy);
+}
+
 export function findNodeInDocument(doc: OpenFrameDocument, nodeId: string): SceneNode | null {
   for (const page of doc.pages) {
     const node = findNode(page.children, nodeId);

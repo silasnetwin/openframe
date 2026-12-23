@@ -6,7 +6,29 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { OpenFrameDocument } from "@openframe/shared";
 import { Hub } from "./hub.js";
-import { assertDocument, createProject, deleteProject, listProjects, readProject, summarizeProject, writeProject } from "./storage.js";
+import {
+  assertDocument,
+  createProject,
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  readAsset,
+  readProject,
+  renameProject,
+  saveAsset,
+  summarizeProject,
+  writeProject,
+} from "./storage.js";
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+};
 
 const PORT = Number(process.env.PORT ?? 4321);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -39,9 +61,39 @@ app.put<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
   return { ok: true, project: summarizeProject(saved) };
 });
 
+app.patch<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
+  const body = (request.body ?? {}) as { name?: string };
+  const saved = await renameProject(request.params.id, body.name ?? "");
+  return { ok: true, project: summarizeProject(saved) };
+});
+
+app.post<{ Params: { id: string } }>("/api/projects/:id/duplicate", async (request) => {
+  const body = (request.body ?? {}) as { name?: string };
+  return duplicateProject(request.params.id, body.name);
+});
+
 app.delete<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
   await deleteProject(request.params.id);
   return { ok: true };
+});
+
+// ---- Assets (Bilder) ----
+
+app.post("/api/assets", async (request) => {
+  const body = (request.body ?? {}) as { filename?: string; mime?: string; data?: string };
+  if (!body.data) throw Object.assign(new Error("data (Base64 oder Data-URL) fehlt"), { statusCode: 400 });
+  const base64 = body.data.includes(",") ? body.data.slice(body.data.indexOf(",") + 1) : body.data;
+  const buffer = Buffer.from(base64, "base64");
+  return saveAsset(body.filename ?? "image.png", buffer);
+});
+
+app.get<{ Params: { name: string } }>("/api/assets/:name", async (request, reply) => {
+  const { name } = request.params;
+  const data = await readAsset(name);
+  const ext = path.extname(name).toLowerCase();
+  reply.header("cache-control", "public, max-age=31536000, immutable");
+  reply.type(MIME_BY_EXT[ext] ?? "application/octet-stream");
+  return reply.send(data);
 });
 
 app.get("/ws", { websocket: true }, (socket, request) => {

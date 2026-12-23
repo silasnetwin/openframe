@@ -114,6 +114,13 @@ function defaultsFor(type: SceneNode["type"]): NodeDefaults {
         height: 160,
         fills: [],
       };
+    case "image":
+      return {
+        name: "Bild",
+        width: 320,
+        height: 200,
+        fills: [],
+      };
     case "group":
       return { name: "Gruppe", width: 300, height: 200, fills: [] };
   }
@@ -156,6 +163,9 @@ export function createNode(
   }
   if (overrides.text && type !== "text") {
     node.text = { ...DEFAULT_TEXT, ...overrides.text };
+  }
+  if (type === "image") {
+    node.image = { src: "", fit: "cover", ...(overrides.image ?? {}) };
   }
   return node;
 }

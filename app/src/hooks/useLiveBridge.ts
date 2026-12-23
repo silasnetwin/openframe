@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import type { AgentRequest } from "@openframe/shared";
-import { findNode, renderNodeSvg } from "@openframe/shared";
+import { findNode } from "@openframe/shared";
 import { useEditor } from "../store/editor";
-import { rasterizeSvg } from "../lib/export";
+import { nodeSvg, rasterizeSvg } from "../lib/export";
 
 interface BridgeRequestMessage {
   type: "request";
@@ -27,7 +27,7 @@ async function handleRequest(request: AgentRequest): Promise<unknown> {
       if (!doc) throw new Error("Kein Dokument geöffnet");
       const frame = doc.pages.map((page) => findNode(page.children, request.frameId)).find((node) => node !== null);
       if (!frame) throw new Error(`Frame ${request.frameId} nicht gefunden`);
-      const rendered = renderNodeSvg(frame, { scale: request.scale ?? 2 });
+      const rendered = await nodeSvg(frame, request.scale ?? 2);
       if (request.format === "svg") {
         return { svg: rendered.svg, width: rendered.width, height: rendered.height, name: frame.name };
       }

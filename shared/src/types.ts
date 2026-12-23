@@ -5,7 +5,7 @@
  * Koordinaten von Kindern sind relativ zum Eltern-Frame.
  */
 
-export type NodeType = "frame" | "group" | "rectangle" | "ellipse" | "text" | "vector";
+export type NodeType = "frame" | "group" | "rectangle" | "ellipse" | "text" | "vector" | "image";
 
 export type Tool = "select" | "frame" | "rectangle" | "ellipse" | "text" | "hand";
 
@@ -149,6 +149,12 @@ export interface AutoLayout {
 /* Text                                                                */
 /* ------------------------------------------------------------------ */
 
+export interface ImageProps {
+  /** Data-URL, http(s)-URL oder /api/assets/<datei> */
+  src: string;
+  fit: "fill" | "contain" | "cover";
+}
+
 export interface TextProps {
   content: string;
   fontFamily: string;
@@ -191,6 +197,8 @@ export interface SceneNode {
   autoLayout?: AutoLayout;
 
   text?: TextProps;
+  /** Bildquelle + Fit-Modus für Image-Nodes */
+  image?: ImageProps;
   /** Rohes SVG-Markup (oder inneres Markup) für Vector-Nodes */
   svg?: string;
 }
