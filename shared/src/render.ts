@@ -1,5 +1,6 @@
-import type { CornerRadius, Effect, Page, Paint, SceneNode, Stroke, TextProps } from "./types";
-import { absoluteBounds, unionBounds } from "./geometry";
+import type { BackgroundBlurEffect, CornerRadius, Effect, Page, Paint, SceneNode, Stroke, TextProps } from "./types";
+import { nodeExportBounds, nodesExportBounds } from "./geometry";
+import type { Bounds } from "./geometry";
 
 /* ------------------------------------------------------------------ */
 /* Helfer                                                              */
@@ -37,18 +38,104 @@ interface RenderCtx {
   prefix: string;
   seq: number;
   /**
-   * Im Browser (Live-Canvas) darf Background-Blur als foreignObject mit
-   * backdrop-filter gerendert werden. Exporte bleiben reines SVG.
+   * Im Browser (Live-Canvas) wird Background-Blur als foreignObject mit
+   * backdrop-filter gerendert. Exporte simulieren ihn mit einem SVG-Filter
+   * über einer Kopie der bereits gezeichneten Hintergrund-Ebenen.
    */
   interactive: boolean;
   measureText?: TextMeasurer;
+  /** Exportmodus: bereits gezeichnete Ebenen (Root-Koordinaten) für Glass-Blur. */
+  trackBackground: boolean;
+  background: string[];
+  /** Akkumulierte Transformationsmatrix zur lokalen Ausrichtung von Glass-Snapshots. */
+  matrix: Matrix;
+}
+
+interface Matrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+const IDENTITY_MATRIX: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+function multiplyMatrices(m1: Matrix, m2: Matrix): Matrix {
+  return {
+    a: m1.a * m2.a + m1.c * m2.b,
+    b: m1.b * m2.a + m1.d * m2.b,
+    c: m1.a * m2.c + m1.c * m2.d,
+    d: m1.b * m2.c + m1.d * m2.d,
+    e: m1.a * m2.e + m1.c * m2.f + m1.e,
+    f: m1.b * m2.e + m1.d * m2.f + m1.f,
+  };
+}
+
+function translateMatrix(x: number, y: number): Matrix {
+  return { a: 1, b: 0, c: 0, d: 1, e: x, f: y };
+}
+
+function rotationMatrix(angle: number, cx: number, cy: number): Matrix {
+  const rad = (angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return multiplyMatrices(
+    translateMatrix(cx, cy),
+    multiplyMatrices(
+      { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 },
+      translateMatrix(-cx, -cy),
+    ),
+  );
+}
+
+function nodeMatrix(node: SceneNode): Matrix {
+  const base = translateMatrix(node.x, node.y);
+  if (!node.rotation) return base;
+  return multiplyMatrices(base, rotationMatrix(node.rotation, node.width / 2, node.height / 2));
+}
+
+function invertMatrix(m: Matrix): Matrix {
+  const det = m.a * m.d - m.b * m.c;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-9) return IDENTITY_MATRIX;
+  const ia = m.d / det;
+  const ib = -m.b / det;
+  const ic = -m.c / det;
+  const id = m.a / det;
+  return {
+    a: ia,
+    b: ib,
+    c: ic,
+    d: id,
+    e: -(ia * m.e + ic * m.f),
+    f: -(ib * m.e + id * m.f),
+  };
+}
+
+function matrixAttr(m: Matrix): string {
+  return `matrix(${num(m.a)} ${num(m.b)} ${num(m.c)} ${num(m.d)} ${num(m.e)} ${num(m.f)})`;
 }
 
 let renderCount = 0;
 
-function createCtx(prefix = "of", interactive = false, measureText?: TextMeasurer): RenderCtx {
+function createCtx(
+  prefix = "of",
+  interactive = false,
+  measureText?: TextMeasurer,
+  trackBackground = false,
+): RenderCtx {
   renderCount += 1;
-  return { defs: [], prefix: `${prefix}${renderCount}`, seq: 0, interactive, measureText };
+  return {
+    defs: [],
+    prefix: `${prefix}${renderCount}`,
+    seq: 0,
+    interactive,
+    measureText,
+    trackBackground,
+    background: [],
+    matrix: IDENTITY_MATRIX,
+  };
 }
 
 function nextId(ctx: RenderCtx, kind: string): string {
@@ -351,64 +438,116 @@ function renderVector(node: SceneNode): string {
 export function renderNode(node: SceneNode, ctx: RenderCtx): string {
   if (!node.visible) return "";
 
-  const transform =
-    `translate(${num(node.x)} ${num(node.y)})` +
-    (node.rotation ? ` rotate(${num(node.rotation)} ${num(node.width / 2)} ${num(node.height / 2)})` : "");
+  const bgStart = ctx.trackBackground ? ctx.background.length : 0;
+  const prevMatrix = ctx.matrix;
+  ctx.matrix = multiplyMatrices(prevMatrix, nodeMatrix(node));
 
-  const filterId = buildFilter(node.effects, ctx);
-  const opacity = node.opacity < 1 ? ` opacity="${num(node.opacity)}"` : "";
-  const parts: string[] = [];
+  try {
+    const transform =
+      `translate(${num(node.x)} ${num(node.y)})` +
+      (node.rotation ? ` rotate(${num(node.rotation)} ${num(node.width / 2)} ${num(node.height / 2)})` : "");
 
-  // Glass-Ebene: hinter der Node-Geometrie, damit Kinder/Textlinien
-  // darüber scharf gezeichnet werden.
-  let glass = "";
-  const backgroundBlur = node.effects.find((effect) => effect.type === "background-blur" && effect.visible);
-  if (backgroundBlur && backgroundBlur.type === "background-blur" && ctx.interactive) {
-    const glassClip = ensureClip(node, ctx);
-    glass = `<g clip-path="url(#${glassClip})">${glassMarkup(node, backgroundBlur.blur)}</g>`;
-  }
+    const filterId = buildFilter(node.effects, ctx);
+    const opacity = node.opacity < 1 ? ` opacity="${num(node.opacity)}"` : "";
+    const parts: string[] = [];
 
-  if (node.type === "text") {
-    parts.push(renderText(node, ctx));
-  } else if (node.type === "image") {
-    parts.push(renderImage(node, ctx));
-  } else if (node.type === "vector") {
-    parts.push(renderVector(node));
-  } else if (node.type === "group") {
-    parts.push((node.children ?? []).map((child) => renderNode(child, ctx)).join(""));
-  } else {
-    // frame / rectangle / ellipse
-    for (const stroke of [...node.strokes].reverse()) {
-      if (stroke.visible === false || stroke.align !== "outside") continue;
-      parts.push(shapeElement(node, strokeAttrs(stroke, ctx, 2)));
-    }
-
-    parts.push(renderFills(node, ctx));
-
-    const needsClip =
-      node.strokes.some((s) => s.visible !== false && s.align === "inside") ||
-      (node.type === "frame" && node.clipsContent !== false && (node.children?.length ?? 0) > 0);
-    const clipId = needsClip ? ensureClip(node, ctx) : null;
-
-    for (const stroke of [...node.strokes].reverse()) {
-      if (stroke.visible === false) continue;
-      if (stroke.align === "inside" && clipId) {
-        parts.push(shapeElement(node, `${strokeAttrs(stroke, ctx, 2)} clip-path="url(#${clipId})"`));
-      } else if (stroke.align === "center") {
-        parts.push(shapeElement(node, strokeAttrs(stroke, ctx, 1)));
+    // Glass-Ebene: hinter der Node-Geometrie, damit Kinder/Textlinien
+    // darüber scharf gezeichnet werden.
+    let glass = "";
+    const backgroundBlur = node.effects.find(
+      (effect): effect is BackgroundBlurEffect => effect.type === "background-blur" && effect.visible,
+    );
+    if (backgroundBlur) {
+      if (ctx.interactive) {
+        const glassClip = ensureClip(node, ctx);
+        glass = `<g clip-path="url(#${glassClip})">${glassMarkup(node, backgroundBlur.blur)}</g>`;
+      } else if (ctx.trackBackground && ctx.background.length) {
+        const snapshot = ctx.background.join("");
+        if (snapshot) {
+          const blurId = nextId(ctx, "bgblur");
+          ctx.defs.push(
+            `<filter id="${blurId}" x="-60%" y="-60%" width="220%" height="220%" color-interpolation-filters="sRGB">` +
+              `<feGaussianBlur stdDeviation="${num(Math.max(0, backgroundBlur.blur))}"/></filter>`,
+          );
+          const glassClip = ensureClip(node, ctx);
+          const inverse = invertMatrix(ctx.matrix);
+          // Der Snapshot liegt in Seiten-/Root-Koordinaten vor. Die inverse
+          // Matrix rechnet ihn in das lokale Koordinatensystem der Node um.
+          glass =
+            `<g clip-path="url(#${glassClip})">` +
+            `<g transform="${matrixAttr(inverse)}">` +
+            `<g filter="url(#${blurId})">${snapshot}</g>` +
+            `</g></g>`;
+        }
       }
     }
 
-    if (node.children?.length) {
-      const children = node.children.map((child) => renderNode(child, ctx)).join("");
-      parts.push(
-        node.type === "frame" && clipId ? `<g clip-path="url(#${clipId})">${children}</g>` : children,
-      );
-    }
-  }
+    if (node.type === "text") {
+      parts.push(renderText(node, ctx));
+    } else if (node.type === "image") {
+      parts.push(renderImage(node, ctx));
+    } else if (node.type === "vector") {
+      parts.push(renderVector(node));
+    } else if (node.type === "group") {
+      if (node.children?.length) {
+        parts.push(node.children.map((child) => renderNode(child, ctx)).join(""));
+      }
+    } else {
+      // frame / rectangle / ellipse
+      const ownParts: string[] = [];
 
-  const content = filterId ? `<g filter="url(#${filterId})">${parts.join("")}</g>` : parts.join("");
-  return `<g transform="${transform}"${opacity}>${glass}${content}</g>`;
+      for (const stroke of [...node.strokes].reverse()) {
+        if (stroke.visible === false || stroke.align !== "outside") continue;
+        ownParts.push(shapeElement(node, strokeAttrs(stroke, ctx, 2)));
+      }
+
+      const fillMarkup = renderFills(node, ctx);
+      if (fillMarkup) ownParts.push(fillMarkup);
+
+      const needsClip =
+        node.strokes.some((s) => s.visible !== false && s.align === "inside") ||
+        (node.type === "frame" && node.clipsContent !== false && (node.children?.length ?? 0) > 0);
+      const clipId = needsClip ? ensureClip(node, ctx) : null;
+
+      for (const stroke of [...node.strokes].reverse()) {
+        if (stroke.visible === false) continue;
+        if (stroke.align === "inside" && clipId) {
+          ownParts.push(shapeElement(node, `${strokeAttrs(stroke, ctx, 2)} clip-path="url(#${clipId})"`));
+        } else if (stroke.align === "center") {
+          ownParts.push(shapeElement(node, strokeAttrs(stroke, ctx, 1)));
+        }
+      }
+
+      const ownMarkup = ownParts.join("");
+      if (ownMarkup) {
+        parts.push(ownMarkup);
+        // Für Glass-Kinder innerhalb dieser Node ist die eigene Füllung Teil
+        // des Hintergrunds, der geblurrt werden muss.
+        if (ctx.trackBackground) ctx.background.push(ownMarkup);
+      }
+
+      if (node.children?.length) {
+        const children = node.children.map((child) => renderNode(child, ctx)).join("");
+        if (children) {
+          parts.push(
+            node.type === "frame" && clipId ? `<g clip-path="url(#${clipId})">${children}</g>` : children,
+          );
+        }
+      }
+    }
+
+    const content = filterId ? `<g filter="url(#${filterId})">${parts.join("")}</g>` : parts.join("");
+    const result = `<g transform="${transform}"${opacity}>${glass}${content}</g>`;
+
+    if (ctx.trackBackground) {
+      // Alle während dieser Node gezeichneten Ebenen zu einem komponierten
+      // Layer zusammenfassen – Folge-Nodes sehen ihn als Hintergrund.
+      ctx.background.splice(bgStart, ctx.background.length - bgStart, ...(result ? [result] : []));
+    }
+    return result;
+  } finally {
+    ctx.matrix = prevMatrix;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -421,58 +560,102 @@ export interface PageMarkup {
 }
 
 export function renderPageMarkup(page: Page, prefix = "page", measureText?: TextMeasurer): PageMarkup {
-  const ctx = createCtx(prefix, true, measureText);
+  const ctx = createCtx(prefix, true, measureText, false);
   const markup = page.children.map((node) => renderNode(node, ctx)).join("");
   return { markup, defs: ctx.defs.join("") };
 }
 
 export interface RenderedSvg {
   svg: string;
+  /** Logische Breite/Höhe (viewBox) inkl. Effekt-Padding. */
   width: number;
   height: number;
+  bounds: Bounds;
+  scale: number;
+  pixelWidth: number;
+  pixelHeight: number;
 }
 
-export function renderNodeSvg(
-  node: SceneNode,
-  opts: { scale?: number; padding?: number; background?: string; measureText?: TextMeasurer } = {},
+export interface RenderExportOptions {
+  scale?: number;
+  /** Zusätzliches gleichmäßiges Padding außen herum. */
+  padding?: number;
+  /** Schatten/Glows/Rotation in die Export-Bounds einrechnen (Standard: true). */
+  includeEffects?: boolean;
+  background?: string;
+  measureText?: TextMeasurer;
+}
+
+function pixelSize(bounds: Bounds, scale: number): { pixelWidth: number; pixelHeight: number } {
+  return {
+    pixelWidth: Math.max(1, Math.round(bounds.width * scale)),
+    pixelHeight: Math.max(1, Math.round(bounds.height * scale)),
+  };
+}
+
+function buildExportSvg(
+  ctx: RenderCtx,
+  body: string,
+  bounds: Bounds,
+  scale: number,
+  background?: string,
 ): RenderedSvg {
+  const { pixelWidth, pixelHeight } = pixelSize(bounds, scale);
+  const bg = background
+    ? `<rect x="${num(bounds.x)}" y="${num(bounds.y)}" width="${num(bounds.width)}" height="${num(bounds.height)}" fill="${escapeXml(background)}"/>`
+    : "";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${pixelWidth}" height="${pixelHeight}" ` +
+    `viewBox="${num(bounds.x)} ${num(bounds.y)} ${num(bounds.width)} ${num(bounds.height)}">` +
+    `<defs>${ctx.defs.join("")}</defs>${bg}${body}</svg>`;
+  return {
+    svg,
+    width: bounds.width,
+    height: bounds.height,
+    bounds,
+    scale,
+    pixelWidth,
+    pixelHeight,
+  };
+}
+
+export function renderNodeSvg(node: SceneNode, opts: RenderExportOptions = {}): RenderedSvg {
   const scale = Math.max(0.1, opts.scale ?? 1);
-  const pad = Math.max(0, opts.padding ?? 0);
-  const ctx = createCtx("exp", false, opts.measureText);
+  const bounds = nodeExportBounds(node, {
+    includeEffects: opts.includeEffects ?? true,
+    padding: opts.padding ?? 0,
+  });
+  const ctx = createCtx("exp", false, opts.measureText, true);
   const clone: SceneNode = { ...node, x: 0, y: 0 };
   const body = renderNode(clone, ctx);
-  const w = Math.max(1, node.width);
-  const h = Math.max(1, node.height);
-  const viewW = w + pad * 2;
-  const viewH = h + pad * 2;
-  const background = opts.background
-    ? `<rect x="${num(-pad)}" y="${num(-pad)}" width="${num(viewW)}" height="${num(viewH)}" fill="${escapeXml(opts.background)}"/>`
-    : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW * scale)}" height="${num(viewH * scale)}" viewBox="${num(-pad)} ${num(-pad)} ${num(viewW)} ${num(viewH)}"><defs>${ctx.defs.join("")}</defs>${background}${body}</svg>`;
-  return { svg, width: w, height: h };
+  return buildExportSvg(ctx, body, bounds, scale, opts.background);
 }
 
-export function renderPageSvg(
-  page: Page,
-  opts: { scale?: number; padding?: number; background?: string; measureText?: TextMeasurer } = {},
-): RenderedSvg {
+export function renderNodesSvg(nodes: SceneNode[], opts: RenderExportOptions = {}): RenderedSvg {
   const scale = Math.max(0.1, opts.scale ?? 1);
-  const pad = Math.max(0, opts.padding ?? 48);
-  const ctx = createCtx("pg", false, opts.measureText);
+  const bounds =
+    nodesExportBounds(nodes, { includeEffects: opts.includeEffects ?? true, padding: opts.padding ?? 0 }) ?? {
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 480,
+    };
+  const ctx = createCtx("sel", false, opts.measureText, true);
+  const body = nodes.map((node) => renderNode(node, ctx)).join("");
+  return buildExportSvg(ctx, body, bounds, scale, opts.background);
+}
+
+export function renderPageSvg(page: Page, opts: RenderExportOptions = {}): RenderedSvg {
+  const scale = Math.max(0.1, opts.scale ?? 1);
+  const padding = opts.padding ?? 48;
+  const bounds =
+    nodesExportBounds(page.children, { includeEffects: opts.includeEffects ?? true, padding }) ?? {
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 480,
+    };
+  const ctx = createCtx("pg", false, opts.measureText, true);
   const body = page.children.map((node) => renderNode(node, ctx)).join("");
-  const bounds = unionBounds(page.children.map((node) => absoluteBounds(node))) ?? {
-    x: 0,
-    y: 0,
-    width: 640,
-    height: 480,
-  };
-  const x = bounds.x - pad;
-  const y = bounds.y - pad;
-  const w = Math.max(1, bounds.width + pad * 2);
-  const h = Math.max(1, bounds.height + pad * 2);
-  const background = opts.background
-    ? `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="${escapeXml(opts.background)}"/>`
-    : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${num(w * scale)}" height="${num(h * scale)}" viewBox="${num(x)} ${num(y)} ${num(w)} ${num(h)}"><defs>${ctx.defs.join("")}</defs>${background}${body}</svg>`;
-  return { svg, width: w, height: h };
+  return buildExportSvg(ctx, body, bounds, scale, opts.background);
 }

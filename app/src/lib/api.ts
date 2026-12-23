@@ -58,4 +58,11 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ filename, data }),
     }),
+
+  saveExport: (filename: string, data: string): Promise<{ file: string; bytes: number }> =>
+    request("/api/exports", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ filename, data }),
+    }),
 };

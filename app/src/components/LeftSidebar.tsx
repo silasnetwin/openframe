@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { SceneNode } from "@openframe/shared";
 import { applyOps, createPage, getActivePage } from "@openframe/shared";
-import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Image as ImageIcon, Layers, PenTool, Plus, Square, Trash2, Type } from "lucide-react";
+import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Image as ImageIcon, Layers, Lock, PenTool, Plus, Square, Trash2, Type, Unlock } from "lucide-react";
 import { useEditor } from "../store/editor";
 
 const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
@@ -129,9 +129,16 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
           else setSelection([node.id]);
         }}
         onDoubleClick={() => setRenaming(true)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const state = useEditor.getState();
+          if (!state.selection.includes(node.id)) state.setSelection([node.id]);
+          state.openContextMenu({ x: event.clientX, y: event.clientY, kind: "node", nodeId: node.id });
+        }}
         className={`group flex h-7 cursor-default items-center gap-1 pr-1.5 text-[11px] transition-colors ${
           selected ? "bg-accent-soft text-text" : "text-muted hover:bg-panel-2 hover:text-text"
-        }`}
+        } ${node.visible ? "" : "opacity-55"}`}
         style={{ paddingLeft: 6 + depth * 12 }}
       >
         <button
@@ -170,10 +177,22 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
         <button
           onClick={(event) => {
             event.stopPropagation();
+            updateNode(node.id, { locked: !node.locked });
+          }}
+          title={node.locked ? "Entsperren" : "Sperren"}
+          className={`flex h-4 w-4 shrink-0 items-center justify-center transition-opacity ${
+            node.locked ? "text-warning opacity-100" : "opacity-0 group-hover:opacity-100"
+          }`}
+        >
+          {node.locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+        </button>
+        <button
+          onClick={(event) => {
+            event.stopPropagation();
             updateNode(node.id, { visible: !node.visible });
           }}
           title={node.visible ? "Ausblenden" : "Einblenden"}
-          className={`h-4 w-4 shrink-0 transition-opacity ${
+          className={`flex h-4 w-4 shrink-0 items-center justify-center transition-opacity ${
             node.visible ? "opacity-0 group-hover:opacity-100" : "text-warning opacity-100"
           }`}
         >
@@ -209,7 +228,10 @@ function LayersPanel() {
 
 export function LeftSidebar() {
   return (
-    <aside className="flex w-[248px] shrink-0 flex-col border-r border-line bg-panel">
+    <aside
+      className="flex w-[248px] shrink-0 flex-col border-r border-line bg-panel"
+      onContextMenu={(event) => event.preventDefault()}
+    >
       <PagesPanel />
       <div className="h-px shrink-0 bg-line" />
       <LayersPanel />

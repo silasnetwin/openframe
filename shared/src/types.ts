@@ -9,6 +9,15 @@ export type NodeType = "frame" | "group" | "rectangle" | "ellipse" | "text" | "v
 
 export type Tool = "select" | "frame" | "rectangle" | "ellipse" | "text" | "hand";
 
+export type ExportFormat = "PNG" | "SVG" | "JPG" | "WEBP" | "ICO";
+
+export interface ExportPreset {
+  id: string;
+  scale: number;
+  format: ExportFormat;
+  previewOpen?: boolean;
+}
+
 export interface Vec2 {
   x: number;
   y: number;

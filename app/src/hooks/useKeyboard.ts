@@ -33,7 +33,27 @@ export function useKeyboardShortcuts(): void {
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
+      // Jede andere Taste schließt ein offenes Kontextmenü; Escape schließt nur.
+      if (state.contextMenu) {
+        state.closeContextMenu();
+        if (key === "escape") {
+          event.preventDefault();
+          return;
+        }
+      }
+
       if (mod) {
+        if (event.altKey && key === "g") {
+          event.preventDefault();
+          state.convertSelectionToFrame();
+          return;
+        }
+        if (key === "g") {
+          event.preventDefault();
+          if (event.shiftKey) state.ungroupSelected();
+          else state.groupSelected();
+          return;
+        }
         if (key === "z") {
           event.preventDefault();
           if (event.shiftKey) state.redo();
@@ -66,6 +86,23 @@ export function useKeyboardShortcuts(): void {
           state.copySelected();
           return;
         }
+        if (key === "v") {
+          if (state.clipboard.length) {
+            event.preventDefault();
+            state.pasteClipboard();
+          }
+          return;
+        }
+        if (event.code === "BracketRight" || key === "]") {
+          event.preventDefault();
+          state.bringToFront();
+          return;
+        }
+        if (event.code === "BracketLeft" || key === "[") {
+          event.preventDefault();
+          state.sendToBack();
+          return;
+        }
         return;
       }
 
@@ -92,6 +129,11 @@ export function useKeyboardShortcuts(): void {
         return;
       }
 
+      if (event.shiftKey && (event.code === "Digit0" || key === ")")) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("openframe:zoom-reset"));
+        return;
+      }
       if (event.shiftKey && (event.code === "Digit1" || event.key === "!")) {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent("openframe:fit"));
@@ -100,6 +142,17 @@ export function useKeyboardShortcuts(): void {
       if (event.shiftKey && event.code === "Digit2") {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent("openframe:zoom-selection"));
+        return;
+      }
+
+      if (event.code === "BracketRight" || key === "]") {
+        event.preventDefault();
+        state.bringForward();
+        return;
+      }
+      if (event.code === "BracketLeft" || key === "[") {
+        event.preventDefault();
+        state.sendBackward();
         return;
       }
 

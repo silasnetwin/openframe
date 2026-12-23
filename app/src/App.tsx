@@ -6,6 +6,7 @@ import { Toolbar } from "./components/Toolbar";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { Canvas } from "./components/Canvas";
 import { Inspector } from "./components/Inspector";
+import { ContextMenu } from "./components/ContextMenu";
 
 function BootScreen({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
@@ -51,6 +52,34 @@ export default function App() {
   }, [bootstrap]);
 
   useEffect(() => {
+    const syncProject = () => void useEditor.getState().syncProjectFromUrl();
+    const history = window.history;
+    const originalPushState = history.pushState;
+    const originalReplaceState = history.replaceState;
+    const notifyLocationChange = () => window.dispatchEvent(new Event("openframe:urlchange"));
+
+    history.pushState = ((...args: Parameters<History["pushState"]>) => {
+      originalPushState.apply(history, args);
+      notifyLocationChange();
+    }) as History["pushState"];
+    history.replaceState = ((...args: Parameters<History["replaceState"]>) => {
+      originalReplaceState.apply(history, args);
+      notifyLocationChange();
+    }) as History["replaceState"];
+
+    window.addEventListener("popstate", syncProject);
+    window.addEventListener("hashchange", syncProject);
+    window.addEventListener("openframe:urlchange", syncProject);
+    return () => {
+      window.removeEventListener("popstate", syncProject);
+      window.removeEventListener("hashchange", syncProject);
+      window.removeEventListener("openframe:urlchange", syncProject);
+      history.pushState = originalPushState;
+      history.replaceState = originalReplaceState;
+    };
+  }, []);
+
+  useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") void useEditor.getState().saveNow();
     };
@@ -75,6 +104,7 @@ export default function App() {
         <Canvas />
         <Inspector />
       </div>
+      <ContextMenu />
     </div>
   );
 }

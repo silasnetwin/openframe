@@ -16,6 +16,7 @@ import {
   readProject,
   renameProject,
   saveAsset,
+  saveExport,
   summarizeProject,
   writeProject,
 } from "./storage.js";
@@ -94,6 +95,15 @@ app.get<{ Params: { name: string } }>("/api/assets/:name", async (request, reply
   reply.header("cache-control", "public, max-age=31536000, immutable");
   reply.type(MIME_BY_EXT[ext] ?? "application/octet-stream");
   return reply.send(data);
+});
+
+// ---- Exporte (optionale Kopie unter ./exports) ----
+
+app.post("/api/exports", async (request) => {
+  const body = (request.body ?? {}) as { filename?: string; data?: string; dataUrl?: string };
+  const data = body.data ?? body.dataUrl ?? "";
+  if (!data) throw Object.assign(new Error("data (Base64 oder Data-URL) fehlt"), { statusCode: 400 });
+  return saveExport(body.filename ?? "export.png", data);
 });
 
 app.get("/ws", { websocket: true }, (socket, request) => {

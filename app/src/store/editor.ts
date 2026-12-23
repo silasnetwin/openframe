@@ -1,9 +1,22 @@
 import { create } from "zustand";
-import type { OpenFrameDocument, ProjectSummary, SceneNode, SceneOp, Tool } from "@openframe/shared";
-import { applyOps, cloneNode, findNode, getActivePage, nodeContains } from "@openframe/shared";
+import type { ExportPreset, OpenFrameDocument, Page, ProjectSummary, SceneNode, SceneOp, Tool } from "@openframe/shared";
+import { applyOps, cloneNode, createId, createNode, findNode, findNodePath, getActivePage, nodeContains, walkNodes } from "@openframe/shared";
 import { api } from "../lib/api";
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  kind: "node" | "canvas";
+  nodeId?: string;
+  world?: { x: number; y: number };
+}
+
+interface SelectionEntry {
+  node: SceneNode;
+  path: SceneNode[];
+}
 
 interface Viewport {
   x: number;
@@ -31,8 +44,17 @@ interface EditorState {
   clipboard: SceneNode[];
   past: OpenFrameDocument[];
   future: OpenFrameDocument[];
+  /** Aktuelles Rechtsklick-Menü (Canvas oder Ebenen-Baum). */
+  contextMenu: ContextMenuState | null;
+  /** Export-Vorgaben pro Auswahlziel (Key = exportTargetKey). */
+  exportPresets: Record<string, ExportPreset[]>;
+  /** Schatten/Glow in die Export-Bounds einrechnen (sonst exakte Frame-Größe). */
+  exportIncludeEffects: boolean;
+  /** Zähler, um das Export-Panel im Inspector in den Blick zu scrollen. */
+  focusExportTick: number;
 
   bootstrap: () => Promise<void>;
+  syncProjectFromUrl: () => Promise<void>;
   retryBootstrap: () => void;
   openProject: (doc: OpenFrameDocument) => void;
   refreshProjects: () => Promise<void>;
@@ -53,6 +75,24 @@ interface EditorState {
   setViewportSize: (size: { width: number; height: number }) => void;
   copySelected: () => void;
   pasteClipboard: () => void;
+  openContextMenu: (menu: ContextMenuState) => void;
+  closeContextMenu: () => void;
+  bringForward: () => void;
+  sendBackward: () => void;
+  bringToFront: () => void;
+  sendToBack: () => void;
+  reorderSelection: (action: "forward" | "backward" | "front" | "back") => void;
+  groupSelected: () => void;
+  ungroupSelected: () => void;
+  convertSelectionToFrame: () => void;
+  toggleSelectedVisibility: () => void;
+  toggleSelectedLock: () => void;
+  createFrameAt: (x: number, y: number) => void;
+  addExportPreset: (key: string) => void;
+  updateExportPreset: (key: string, id: string, patch: Partial<ExportPreset>) => void;
+  removeExportPreset: (key: string, id: string) => void;
+  setExportIncludeEffects: (value: boolean) => void;
+  focusExport: () => void;
 
   pushHistory: () => void;
   commit: (updater: (doc: OpenFrameDocument) => OpenFrameDocument) => void;
@@ -123,6 +163,179 @@ function existingIds(doc: OpenFrameDocument, ids: string[]): string[] {
   return ids.filter((id) => all.has(id));
 }
 
+/* ------------------------------------------------------------------ */
+/* Auswahl-/Ebenen-Helfer (Reihenfolge, Gruppen, Frames)                */
+/* ------------------------------------------------------------------ */
+
+function topLevelSelection(doc: OpenFrameDocument, selection: string[]): SelectionEntry[] {
+  const page = getActivePage(doc);
+  const selectedSet = new Set(selection);
+  const out: SelectionEntry[] = [];
+  for (const id of selection) {
+    const path = findNodePath(page.children, id);
+    if (!path?.length) continue;
+    if (path.slice(0, -1).some((ancestor) => selectedSet.has(ancestor.id))) continue;
+    out.push({ node: path[path.length - 1]!, path });
+  }
+  return out;
+}
+
+/** Absolute Position des Eltern-Koordinatensystems (ignoriert Rotation). */
+function originOfPath(path: SceneNode[]): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    x += path[i]!.x;
+    y += path[i]!.y;
+  }
+  return { x, y };
+}
+
+function findListContaining(nodes: SceneNode[], id: string): { list: SceneNode[]; index: number } | null {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (node.id === id) return { list: nodes, index: i };
+    if (node.children?.length) {
+      const inner = findListContaining(node.children, id);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+
+type OrderAction = "forward" | "backward" | "front" | "back";
+
+function reorderNodes(doc: OpenFrameDocument, selectedIds: Set<string>, action: OrderAction): boolean {
+  let changed = false;
+  const visit = (list: SceneNode[]) => {
+    const hasSelected = list.some((node) => selectedIds.has(node.id));
+    if (hasSelected) {
+      if (action === "forward") {
+        for (let i = list.length - 2; i >= 0; i--) {
+          if (selectedIds.has(list[i]!.id) && !selectedIds.has(list[i + 1]!.id)) {
+            const tmp = list[i]!;
+            list[i] = list[i + 1]!;
+            list[i + 1] = tmp;
+            changed = true;
+          }
+        }
+      } else if (action === "backward") {
+        for (let i = 1; i < list.length; i++) {
+          if (selectedIds.has(list[i]!.id) && !selectedIds.has(list[i - 1]!.id)) {
+            const tmp = list[i]!;
+            list[i] = list[i - 1]!;
+            list[i - 1] = tmp;
+            changed = true;
+          }
+        }
+      } else {
+        const selected = list.filter((node) => selectedIds.has(node.id));
+        const rest = list.filter((node) => !selectedIds.has(node.id));
+        const ordered = action === "front" ? [...rest, ...selected] : [...selected, ...rest];
+        if (ordered.some((node, i) => node !== list[i])) {
+          list.splice(0, list.length, ...ordered);
+          changed = true;
+        }
+      }
+    }
+    for (const node of list) {
+      if (node.children?.length) visit(node.children);
+    }
+  };
+  visit(getActivePage(doc).children);
+  return changed;
+}
+
+function wrapSelection(
+  doc: OpenFrameDocument,
+  entries: SelectionEntry[],
+  build: (bounds: { x: number; y: number; width: number; height: number }, children: SceneNode[]) => SceneNode,
+): { next: OpenFrameDocument; wrapper: SceneNode } | null {
+  const next = structuredClone(doc);
+  const nextPage = getActivePage(next);
+  const ids = new Set(entries.map((entry) => entry.node.id));
+  const paths = entries
+    .map((entry) => findNodePath(nextPage.children, entry.node.id))
+    .filter((path): path is SceneNode[] => !!path?.length);
+  if (paths.length !== entries.length) return null;
+
+  const pathKey = (path: SceneNode[]) => path.slice(0, -1).map((node) => node.id).join("/");
+  const firstKey = pathKey(paths[0]!);
+  const sameParent = paths.every((path) => pathKey(path) === firstKey);
+  const firstParentPath = paths[0]!.slice(0, -1);
+  const parent = firstParentPath.length ? firstParentPath[firstParentPath.length - 1]! : null;
+  const parentAbs = { x: 0, y: 0 };
+  for (const ancestor of firstParentPath) {
+    parentAbs.x += ancestor.x;
+    parentAbs.y += ancestor.y;
+  }
+
+  const absById = new Map<string, { x: number; y: number }>();
+  const nodeById = new Map<string, SceneNode>();
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const path of paths) {
+    const node = path[path.length - 1]!;
+    const origin = originOfPath(path);
+    const abs = { x: origin.x + node.x, y: origin.y + node.y };
+    absById.set(node.id, abs);
+    nodeById.set(node.id, node);
+    minX = Math.min(minX, abs.x);
+    minY = Math.min(minY, abs.y);
+    maxX = Math.max(maxX, abs.x + node.width);
+    maxY = Math.max(maxY, abs.y + node.height);
+  }
+
+  let orderedIds: string[];
+  let insertAt = -1;
+  if (sameParent) {
+    const originalList = parent ? parent.children ?? [] : nextPage.children;
+    orderedIds = originalList.filter((node) => ids.has(node.id)).map((node) => node.id);
+    const topIndex = originalList.reduce((acc, node, index) => (ids.has(node.id) ? index : acc), -1);
+    insertAt = originalList.slice(0, topIndex + 1).filter((node) => !ids.has(node.id)).length;
+  } else {
+    const order = new Map<string, number>();
+    let index = 0;
+    walkNodes(nextPage.children, (node) => {
+      order.set(node.id, index);
+      index += 1;
+    });
+    orderedIds = [...ids].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  }
+
+  for (const id of ids) {
+    const found = findListContaining(nextPage.children, id);
+    if (found) found.list.splice(found.index, 1);
+  }
+
+  const children = orderedIds.map((id) => {
+    const node = nodeById.get(id)!;
+    const abs = absById.get(id)!;
+    node.x = abs.x - minX;
+    node.y = abs.y - minY;
+    return node;
+  });
+
+  const bounds = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+  const wrapper = build(bounds, children);
+
+  if (sameParent) {
+    const targetList = parent ? (parent.children ??= []) : nextPage.children;
+    targetList.splice(Math.max(0, Math.min(insertAt, targetList.length)), 0, wrapper);
+    wrapper.x = bounds.x - parentAbs.x;
+    wrapper.y = bounds.y - parentAbs.y;
+  } else {
+    wrapper.x = bounds.x;
+    wrapper.y = bounds.y;
+    nextPage.children.push(wrapper);
+  }
+
+  next.updatedAt = new Date().toISOString();
+  return { next, wrapper };
+}
+
 export const useEditor = create<EditorState>((set, get) => ({
   booted: false,
   bootError: null,
@@ -141,21 +354,31 @@ export const useEditor = create<EditorState>((set, get) => ({
   clipboard: [],
   past: [],
   future: [],
+  contextMenu: null,
+  exportPresets: {},
+  exportIncludeEffects: true,
+  focusExportTick: 0,
 
   bootstrap: async () => {
     if (bootStarted) return;
     bootStarted = true;
     try {
+      const projects = await api.listProjects();
+      // Query direkt vor Auswahl lesen, damit ein während des Bootstraps
+      // geänderter Deep-Link Vorrang vor dem Standardprojekt behält.
       const params = new URLSearchParams(window.location.search);
-      const projectParam = params.get("project");
+      const projectParam = params.get("project")?.trim() ?? "";
       const frameParam = params.get("frame");
       const selectParam = params.get("select");
-
-      const projects = await api.listProjects();
       let doc: OpenFrameDocument;
-      if (projects.length) {
-        const match = projectParam ? matchProject(projectParam, projects) : null;
-        doc = await api.getProject((match ?? projects[0]!).id);
+
+      if (projectParam) {
+        const match = matchProject(projectParam, projects);
+        // Auch unbekannte IDs nicht stillschweigend durch das Default-Projekt
+        // ersetzen – der angeforderte Deep-Link muss sichtbar Vorrang haben.
+        doc = await api.getProject(match?.id ?? projectParam);
+      } else if (projects.length) {
+        doc = await api.getProject(projects[0]!.id);
       } else {
         doc = await api.createProject("Mein erstes Design");
       }
@@ -187,6 +410,21 @@ export const useEditor = create<EditorState>((set, get) => ({
     }
   },
 
+  syncProjectFromUrl: async () => {
+    const projectParam = new URLSearchParams(window.location.search).get("project")?.trim();
+    if (!projectParam || projectParam === get().projectId) return;
+    try {
+      const projects = get().projects.length ? get().projects : await api.listProjects();
+      const match = matchProject(projectParam, projects);
+      const doc = await api.getProject(match?.id ?? projectParam);
+      get().openProject(doc);
+      set({ projects });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unbekannter Fehler";
+      set({ bootError: `Projekt aus dem Link konnte nicht geöffnet werden: ${message}` });
+    }
+  },
+
   retryBootstrap: () => {
     bootStarted = false;
     set({ bootError: null });
@@ -201,6 +439,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({
       doc,
       projectId: doc.id,
+      bootError: null,
       selection: [],
       past: [],
       future: [],
@@ -210,7 +449,14 @@ export const useEditor = create<EditorState>((set, get) => ({
       zoom: 1,
       pan: { x: 80, y: 80 },
       focusNodeId: null,
+      contextMenu: null,
+      exportPresets: {},
+      exportIncludeEffects: true,
+      focusExportTick: 0,
     });
+    const url = new URL(window.location.href);
+    url.searchParams.set("project", doc.id);
+    window.history.replaceState(window.history.state, "", url);
   },
 
   refreshProjects: async () => {
@@ -307,6 +553,182 @@ export const useEditor = create<EditorState>((set, get) => ({
     get().commit((doc) => applyOps(doc, copies.map((node) => ({ op: "add_node", node, parentId: null }))));
     set({ selection: copies.map((node) => node.id) });
   },
+  openContextMenu: (menu) => set({ contextMenu: menu }),
+  closeContextMenu: () => {
+    if (get().contextMenu) set({ contextMenu: null });
+  },
+
+  bringForward: () => get().reorderSelection("forward"),
+  sendBackward: () => get().reorderSelection("backward"),
+  bringToFront: () => get().reorderSelection("front"),
+  sendToBack: () => get().reorderSelection("back"),
+  reorderSelection: (action) => {
+    const { doc, selection } = get();
+    if (!doc || !selection.length) return;
+    const entries = topLevelSelection(doc, selection);
+    if (!entries.length) return;
+    const ids = new Set(entries.map((entry) => entry.node.id));
+    const next = structuredClone(doc);
+    if (!reorderNodes(next, ids, action)) return;
+    next.updatedAt = new Date().toISOString();
+    get().commit(() => next);
+  },
+
+  groupSelected: () => {
+    const { doc, selection } = get();
+    if (!doc) return;
+    const entries = topLevelSelection(doc, selection);
+    if (entries.length < 2) return;
+    const wrapped = wrapSelection(doc, entries, (bounds, children) =>
+      createNode("group", { name: "Gruppe", width: bounds.width, height: bounds.height, children }),
+    );
+    if (!wrapped) return;
+    get().commit(() => wrapped.next);
+    set({ selection: [wrapped.wrapper.id] });
+  },
+
+  ungroupSelected: () => {
+    const { doc, selection } = get();
+    if (!doc) return;
+    const entries = topLevelSelection(doc, selection).filter((entry) => entry.node.type === "group");
+    if (!entries.length) return;
+    const next = structuredClone(doc);
+    const nextPage = getActivePage(next);
+    const lifted: string[] = [];
+    for (const entry of entries) {
+      const found = findListContaining(nextPage.children, entry.node.id);
+      if (!found) continue;
+      const group = found.list[found.index]!;
+      if (group.type !== "group") continue;
+      const children = group.children ?? [];
+      if (!children.length) {
+        found.list.splice(found.index, 1);
+        continue;
+      }
+      for (const child of children) {
+        child.x += group.x;
+        child.y += group.y;
+      }
+      found.list.splice(found.index, 1, ...children);
+      lifted.push(...children.map((child) => child.id));
+    }
+    if (!lifted.length) return;
+    next.updatedAt = new Date().toISOString();
+    get().commit(() => next);
+    set({ selection: lifted });
+  },
+
+  convertSelectionToFrame: () => {
+    const { doc, selection } = get();
+    if (!doc) return;
+    const entries = topLevelSelection(doc, selection);
+    if (!entries.length) return;
+    if (entries.length === 1 && entries[0]!.node.type === "frame") return;
+
+    // Einzelne Gruppe: direkt in einen Frame umwandeln, Kinder bleiben erhalten.
+    if (entries.length === 1 && entries[0]!.node.type === "group") {
+      const next = structuredClone(doc);
+      const nextPage = getActivePage(next);
+      const found = findListContaining(nextPage.children, entries[0]!.node.id);
+      if (!found) return;
+      const node = found.list[found.index]!;
+      node.type = "frame";
+      node.clipsContent = true;
+      if (!node.autoLayout) {
+        node.autoLayout = {
+          enabled: false,
+          direction: "column",
+          gap: 12,
+          padding: { top: 16, right: 16, bottom: 16, left: 16 },
+          alignItems: "start",
+          justifyContent: "start",
+        };
+      }
+      next.updatedAt = new Date().toISOString();
+      get().commit(() => next);
+      return;
+    }
+
+    const wrapped = wrapSelection(doc, entries, (bounds, children) =>
+      createNode("frame", {
+        name: "Frame",
+        width: bounds.width,
+        height: bounds.height,
+        fills: [],
+        clipsContent: true,
+        children,
+      }),
+    );
+    if (!wrapped) return;
+    get().commit(() => wrapped.next);
+    set({ selection: [wrapped.wrapper.id] });
+  },
+
+  toggleSelectedVisibility: () => {
+    const { doc, selection } = get();
+    if (!doc) return;
+    const entries = topLevelSelection(doc, selection);
+    if (!entries.length) return;
+    const nextVisible = !entries.every((entry) => entry.node.visible);
+    const patches: Record<string, Record<string, unknown>> = {};
+    for (const entry of entries) patches[entry.node.id] = { visible: nextVisible };
+    get().pushHistory();
+    get().updateNodesSilent(patches);
+  },
+
+  toggleSelectedLock: () => {
+    const { doc, selection } = get();
+    if (!doc) return;
+    const entries = topLevelSelection(doc, selection);
+    if (!entries.length) return;
+    const nextLocked = !entries.every((entry) => entry.node.locked);
+    const patches: Record<string, Record<string, unknown>> = {};
+    for (const entry of entries) patches[entry.node.id] = { locked: nextLocked };
+    get().pushHistory();
+    get().updateNodesSilent(patches);
+  },
+
+  createFrameAt: (x, y) => {
+    const frame = createNode("frame", {
+      name: "Frame",
+      x: Math.round(x),
+      y: Math.round(y),
+      width: 400,
+      height: 300,
+    });
+    get().addNode(frame, null);
+  },
+
+  addExportPreset: (key) => {
+    const existing = get().exportPresets[key] ?? [];
+    const preset: ExportPreset = { id: createId("export"), scale: 1, format: "PNG", previewOpen: false };
+    set({ exportPresets: { ...get().exportPresets, [key]: [...existing, preset] } });
+  },
+
+  updateExportPreset: (key, id, patch) => {
+    const existing = get().exportPresets[key] ?? [];
+    set({
+      exportPresets: {
+        ...get().exportPresets,
+        [key]: existing.map((preset) => (preset.id === id ? { ...preset, ...patch } : preset)),
+      },
+    });
+  },
+
+  removeExportPreset: (key, id) => {
+    const existing = get().exportPresets[key] ?? [];
+    set({
+      exportPresets: {
+        ...get().exportPresets,
+        [key]: existing.filter((preset) => preset.id !== id),
+      },
+    });
+  },
+
+  setExportIncludeEffects: (value) => set({ exportIncludeEffects: value }),
+
+  focusExport: () => set((state) => ({ focusExportTick: state.focusExportTick + 1 })),
+
   setEditingText: (id) => set({ editingTextId: id }),
   setLiveConnected: (connected) => set({ liveConnected: connected }),
 
@@ -379,9 +801,12 @@ export const useEditor = create<EditorState>((set, get) => ({
           return parentNode ? nodeContains(parentNode, id) : false;
         }),
     );
-    const valid = ids.filter((id) => findNode(page.children, id) !== null);
+    const valid = ids.filter((id) => {
+      const path = findNodePath(page.children, id);
+      return !!path?.length && !path.some((node) => node.locked);
+    });
     if (!valid.length) {
-      set({ selection: [] });
+      // Gesperrte Auswahl bleibt markiert; nichts löschen.
       return;
     }
     get().commit((d) => applyOps(d, valid.map((nodeId) => ({ op: "delete_node", nodeId }))));
@@ -405,8 +830,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     const page = getActivePage(doc);
     const patches: Record<string, Record<string, unknown>> = {};
     for (const id of selection) {
-      const node = findNode(page.children, id);
-      if (node) patches[id] = { x: node.x + dx, y: node.y + dy };
+      const path = findNodePath(page.children, id);
+      const node = path?.[path.length - 1];
+      if (!node || path!.some((n) => n.locked)) continue;
+      patches[id] = { x: node.x + dx, y: node.y + dy };
     }
     if (!Object.keys(patches).length) return;
     const now = Date.now();

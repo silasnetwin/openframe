@@ -45,7 +45,7 @@ export function hitTest(
 ): SceneNode | null {
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]!;
-    if (!node.visible) continue;
+    if (!node.visible || node.locked) continue;
     const x = originX + node.x;
     const y = originY + node.y;
 
@@ -73,7 +73,7 @@ export function findFrameAt(
 ): { frame: SceneNode; origin: { x: number; y: number } } | null {
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]!;
-    if (!node.visible || node.type !== "frame") continue;
+    if (!node.visible || node.locked || node.type !== "frame") continue;
     const x = originX + node.x;
     const y = originY + node.y;
     if (node.children?.length) {
@@ -133,6 +133,106 @@ export function unionBounds(bounds: Bounds[]): Bounds | null {
 
 export function intersect(a: Bounds, b: Bounds): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+export interface IntersectOptions {
+  includeEffects?: boolean;
+  padding?: number;
+}
+
+function expandBounds(bounds: Bounds, padding: number): Bounds {
+  const pad = Math.max(0, padding);
+  return {
+    x: bounds.x - pad,
+    y: bounds.y - pad,
+    width: bounds.width + pad * 2,
+    height: bounds.height + pad * 2,
+  };
+}
+
+/**
+ * Lokale Export-Bounds einer Node (Ursprung = unrotierte Node-Box oben links).
+ * Berücksichtigt Rotation sowie sichtbare Drop-Shadows und Layer-Blurs, damit
+ * weiche Schatten/Glows nicht hart abgeschnitten werden. Mit
+ * `includeEffects: false` wird exakt auf die Node-Größe zugeschnitten.
+ */
+export function nodeExportBounds(node: SceneNode, opts: IntersectOptions = {}): Bounds {
+  const includeEffects = opts.includeEffects ?? true;
+  const pad = Math.max(0, opts.padding ?? 0);
+  const w = Math.max(0, node.width);
+  const h = Math.max(0, node.height);
+
+  if (!includeEffects) {
+    return { x: -pad, y: -pad, width: w + pad * 2, height: h + pad * 2 };
+  }
+
+  let minX = 0;
+  let minY = 0;
+  let maxX = w;
+  let maxY = h;
+
+  for (const effect of node.effects ?? []) {
+    if (!effect.visible) continue;
+    if (effect.type === "drop-shadow") {
+      // SVG feDropShadow nutzt stdDeviation = blur / 2; 3σ deckt den weichen Rand ab.
+      const spread = (Math.max(0, effect.blur) / 2) * 3;
+      minX = Math.min(minX, effect.x - spread);
+      maxX = Math.max(maxX, w + effect.x + spread);
+      minY = Math.min(minY, effect.y - spread);
+      maxY = Math.max(maxY, h + effect.y + spread);
+    } else if (effect.type === "layer-blur") {
+      const spread = (Math.max(0, effect.blur) / 2) * 3;
+      minX -= spread;
+      maxX += spread;
+      minY -= spread;
+      maxY += spread;
+    }
+  }
+
+  let bounds: Bounds = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+
+  if (node.rotation) {
+    const rad = (node.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const cx = w / 2;
+    const cy = h / 2;
+    const corners: Array<[number, number]> = [
+      [minX, minY],
+      [maxX, minY],
+      [maxX, maxY],
+      [minX, maxY],
+    ];
+    let rxMin = Infinity;
+    let ryMin = Infinity;
+    let rxMax = -Infinity;
+    let ryMax = -Infinity;
+    for (const [x, y] of corners) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const px = cx + dx * cos - dy * sin;
+      const py = cy + dx * sin + dy * cos;
+      rxMin = Math.min(rxMin, px);
+      ryMin = Math.min(ryMin, py);
+      rxMax = Math.max(rxMax, px);
+      ryMax = Math.max(ryMax, py);
+    }
+    bounds = { x: rxMin, y: ryMin, width: rxMax - rxMin, height: ryMax - ryMin };
+  }
+
+  return expandBounds(bounds, pad);
+}
+
+/** Gemeinsame Export-Bounds mehrerer Nodes in derselben Eltern-Koordinate. */
+export function nodesExportBounds(nodes: SceneNode[], opts: IntersectOptions = {}): Bounds | null {
+  const list = nodes
+    .filter((node) => node.visible)
+    .map((node) => {
+      const b = nodeExportBounds(node, { includeEffects: opts.includeEffects ?? true, padding: 0 });
+      return { x: node.x + b.x, y: node.y + b.y, width: b.width, height: b.height };
+    });
+  const union = unionBounds(list);
+  return union ? expandBounds(union, opts.padding ?? 0) : null;
 }
 
 export function normalizeRect(x: number, y: number, width: number, height: number): Bounds {

@@ -114,6 +114,7 @@ export function Canvas() {
   const pushHistory = useEditor((s) => s.pushHistory);
   const updateNodesSilent = useEditor((s) => s.updateNodesSilent);
   const addNode = useEditor((s) => s.addNode);
+  const openContextMenu = useEditor((s) => s.openContextMenu);
 
   const page = doc ? getActivePage(doc) : null;
 
@@ -314,19 +315,27 @@ export function Canvas() {
     });
   };
 
-  const zoomSelectionRef = useRef(zoomToSelection);
+  const zoomToSelectionRef = useRef(zoomToSelection);
   useEffect(() => {
-    zoomSelectionRef.current = zoomToSelection;
+    zoomToSelectionRef.current = zoomToSelection;
+  });
+
+  const zoomToRef = useRef(zoomTo);
+  useEffect(() => {
+    zoomToRef.current = zoomTo;
   });
 
   useEffect(() => {
     const onFit = () => fitViewRef.current();
-    const onZoomSelection = () => zoomSelectionRef.current();
+    const onZoomSelection = () => zoomToSelectionRef.current();
+    const onZoomReset = () => zoomToRef.current(1);
     window.addEventListener("openframe:fit", onFit);
     window.addEventListener("openframe:zoom-selection", onZoomSelection);
+    window.addEventListener("openframe:zoom-reset", onZoomReset);
     return () => {
       window.removeEventListener("openframe:fit", onFit);
       window.removeEventListener("openframe:zoom-selection", onZoomSelection);
+      window.removeEventListener("openframe:zoom-reset", onZoomReset);
     };
   }, []);
 
@@ -464,7 +473,7 @@ export function Canvas() {
     if ((event.target as HTMLElement).closest("[data-ui]")) return;
     const world = toWorld(event.clientX, event.clientY);
 
-    if (event.button === 1 || spaceRef.current || tool === "hand") {
+    if (event.button === 1 || (event.button === 0 && (spaceRef.current || tool === "hand"))) {
       event.preventDefault();
       dragRef.current = {
         mode: "pan",
@@ -497,7 +506,7 @@ export function Canvas() {
       return;
     }
 
-    if (selectedNodes.length === 1) {
+    if (selectedNodes.length === 1 && !selectedNodes[0]!.locked) {
       const rect = containerRef.current!.getBoundingClientRect();
       const handle = hitHandle(event.clientX - rect.left, event.clientY - rect.top);
       if (handle && selectionBounds) {
@@ -544,7 +553,7 @@ export function Canvas() {
       const initial = new Map<string, { x: number; y: number }>();
       for (const id of ids) {
         const node = findNode(freshPage.children, id);
-        if (node) initial.set(id, { x: node.x, y: node.y });
+        if (node && !node.locked) initial.set(id, { x: node.x, y: node.y });
       }
       dragRef.current = { mode: "move", start: world, initial, pushed };
       setActiveMode("move");
@@ -663,6 +672,25 @@ export function Canvas() {
     }
   };
 
+  const onContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (!page) return;
+    if ((event.target as HTMLElement).closest("[data-ui]")) return;
+    const world = toWorld(event.clientX, event.clientY);
+    const hit = hitTest(page.children, world.x, world.y);
+    if (hit) {
+      if (!selection.includes(hit.id)) setSelection([hit.id]);
+      openContextMenu({ x: event.clientX, y: event.clientY, kind: "node", nodeId: hit.id });
+    } else {
+      openContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        kind: "canvas",
+        world: { x: round(world.x), y: round(world.y) },
+      });
+    }
+  };
+
   const onDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!page || tool !== "select") return;
     const world = toWorld(event.clientX, event.clientY);
@@ -710,6 +738,7 @@ export function Canvas() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
         onDragOver={(event) => {
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";

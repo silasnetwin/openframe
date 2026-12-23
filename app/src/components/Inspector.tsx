@@ -22,6 +22,7 @@ import { uploadImageFile } from "../lib/imageInsert";
 import { ColorInput, NumberInput, Section, Segmented, SelectInput, Switch } from "./inspector/Controls";
 import { PaintEditor } from "./inspector/PaintEditor";
 import { EFFECT_LABELS, EffectCard } from "./inspector/EffectEditor";
+import { ExportSection } from "./inspector/ExportSection";
 
 const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
   frame: <Frame className="h-3.5 w-3.5" />,
@@ -159,6 +160,7 @@ function FramePresets() {
           </div>
         ))}
       </div>
+      <ExportSection />
     </Shell>
   );
 }
@@ -204,6 +206,7 @@ function EmptyInspector() {
           ))}
         </div>
       </div>
+      <ExportSection />
     </Shell>
   );
 }
@@ -257,6 +260,7 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
           </button>
         </div>
       </div>
+      <ExportSection />
     </Shell>
   );
 }
@@ -657,6 +661,8 @@ function NodeInspector({ node }: { node: SceneNode }) {
           </div>
         </Section>
       )}
+
+      <ExportSection />
     </Shell>
   );
 }

@@ -10,6 +10,16 @@ interface BridgeRequestMessage {
   request: AgentRequest;
 }
 
+function svgPixelSize(svg: string): { width: number; height: number } {
+  const root = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? "";
+  const width = /\bwidth="([\d.]+)"/i.exec(root)?.[1];
+  const height = /\bheight="([\d.]+)"/i.exec(root)?.[1];
+  return {
+    width: Math.max(1, Math.round(width ? Number(width) : 1200)),
+    height: Math.max(1, Math.round(height ? Number(height) : 800)),
+  };
+}
+
 async function handleRequest(request: AgentRequest): Promise<unknown> {
   const state = useEditor.getState();
   switch (request.kind) {
@@ -29,10 +39,11 @@ async function handleRequest(request: AgentRequest): Promise<unknown> {
       if (!frame) throw new Error(`Frame ${request.frameId} nicht gefunden`);
       const rendered = await nodeSvg(frame, request.scale ?? 2);
       if (request.format === "svg") {
-        return { svg: rendered.svg, width: rendered.width, height: rendered.height, name: frame.name };
+        const size = svgPixelSize(rendered.svg);
+        return { svg: rendered.svg, width: size.width, height: size.height, name: frame.name };
       }
       const png = await rasterizeSvg(rendered.svg);
-      return { png: png.dataUrl, width: rendered.width, height: rendered.height, name: frame.name };
+      return { png: png.dataUrl, width: png.width, height: png.height, name: frame.name };
     }
     default:
       throw new Error(`Nicht unterstützter Request: ${(request as { kind: string }).kind}`);

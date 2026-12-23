@@ -211,6 +211,30 @@ export async function duplicateProject(sourceId: string, name?: string): Promise
   return writeProject(id, copy);
 }
 
+/* ------------------------------------------------------------------ */
+/* Exporte (Kopien unter ./exports)                                     */
+/* ------------------------------------------------------------------ */
+
+export const EXPORTS_DIR = process.env.OPENFRAME_EXPORTS_DIR
+  ? path.resolve(process.env.OPENFRAME_EXPORTS_DIR)
+  : path.resolve(import.meta.dirname, "../../exports");
+
+const EXPORT_FILE_PATTERN = /^[a-zA-Z0-9._@-]+$/;
+
+export async function saveExport(filename: string, data: string): Promise<{ file: string; bytes: number }> {
+  const base = path.basename(filename || "export.png");
+  if (!EXPORT_FILE_PATTERN.test(base) || base.includes("..")) {
+    throw Object.assign(new Error("Ungültiger Export-Dateiname"), { statusCode: 400 });
+  }
+  const raw = String(data ?? "");
+  const base64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw;
+  const buffer = Buffer.from(base64, "base64");
+  if (!buffer.length) throw Object.assign(new Error("Leere Exportdaten"), { statusCode: 400 });
+  await fs.mkdir(EXPORTS_DIR, { recursive: true });
+  await fs.writeFile(path.join(EXPORTS_DIR, base), buffer);
+  return { file: base, bytes: buffer.length };
+}
+
 export function findNodeInDocument(doc: OpenFrameDocument, nodeId: string): SceneNode | null {
   for (const page of doc.pages) {
     const node = findNode(page.children, nodeId);
