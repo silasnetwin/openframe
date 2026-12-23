@@ -232,6 +232,31 @@ export function Canvas() {
     const activePage = state.doc ? getActivePage(state.doc) : null;
     if (!el || !activePage) return;
     const rect = el.getBoundingClientRect();
+
+    // ?frame=<id>: direkt auf die Node zoomen und zentrieren
+    if (state.focusNodeId) {
+      const focusBounds = nodeBoundsById(activePage.children, state.focusNodeId);
+      state.setFocusNode(null);
+      if (focusBounds) {
+        const pad = 120;
+        const focusZoom = Math.max(
+          0.05,
+          Math.min(
+            2,
+            Math.min(
+              (rect.width - pad * 2) / Math.max(1, focusBounds.width),
+              (rect.height - pad * 2) / Math.max(1, focusBounds.height),
+            ),
+          ),
+        );
+        state.setViewport(focusZoom, {
+          x: rect.width / 2 - (focusBounds.x + focusBounds.width / 2) * focusZoom,
+          y: rect.height / 2 - (focusBounds.y + focusBounds.height / 2) * focusZoom,
+        });
+        return;
+      }
+    }
+
     const bounds = unionBounds(activePage.children.map((node) => absoluteBounds(node)));
     if (!bounds) {
       state.setViewport(1, { x: rect.width / 2 - 200, y: rect.height / 2 - 150 });

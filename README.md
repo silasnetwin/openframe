@@ -100,6 +100,33 @@ Or add it from the CLI, inside the OpenFrame folder:
 opencode mcp add openframe --env OPENFRAME_URL=http://127.0.0.1:4321 -- node --import tsx server/src/mcp.ts
 ```
 
+#### Global setup (recommended on Windows)
+
+To use OpenFrame from **any** project folder, register it once in the global config at
+`%USERPROFILE%\.config\opencode\opencode.json` (or `~/.config/opencode/opencode.json`) using absolute paths:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "openframe": {
+        "type": "local",
+        "command": ["node", "--import", "tsx", "C:/path/to/OpenFrame/server/src/mcp.ts"],
+        "cwd": "C:/path/to/OpenFrame",
+        "environment": {
+          "OPENFRAME_URL": "http://127.0.0.1:4321",
+          "OPENFRAME_UI_URL": "http://localhost:5173"
+        }
+      }
+    }
+  }
+}
+```
+
+`cwd` makes sure `tsx` resolves from OpenFrame's `node_modules`, no matter which project the agent is running in.
+If the local server or the editor UI is not running, the MCP server starts them automatically in the background on the first tool call.
+
 ### Claude Desktop
 
 ```json
@@ -113,6 +140,16 @@ opencode mcp add openframe --env OPENFRAME_URL=http://127.0.0.1:4321 -- node --i
   }
 }
 ```
+
+### Deep links
+
+Every project-scoped MCP tool returns a direct browser link, and the editor understands these URL parameters:
+
+| URL | Opens |
+| --- | --- |
+| `http://localhost:5173/?project=<id-or-slug>` | The given project (ID, ID prefix, name or slug) |
+| `http://localhost:5173/?project=<id>&frame=<nodeId>` | The project, selects the node and zooms to it |
+| `http://localhost:5173/?project=<id>&select=<nodeId>` | The project with the node selected |
 
 ### Available tools
 

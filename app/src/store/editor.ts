@@ -23,6 +23,8 @@ interface EditorState {
   editingTextId: string | null;
   saveState: SaveState;
   liveConnected: boolean;
+  /** Node, auf den nach dem Laden zentriert werden soll (?frame=<id>). */
+  focusNodeId: string | null;
   past: OpenFrameDocument[];
   future: OpenFrameDocument[];
 
@@ -41,6 +43,7 @@ interface EditorState {
   setEditingText: (id: string | null) => void;
   setLiveConnected: (connected: boolean) => void;
   setActivePage: (pageId: string) => void;
+  setFocusNode: (id: string | null) => void;
 
   pushHistory: () => void;
   commit: (updater: (doc: OpenFrameDocument) => OpenFrameDocument) => void;
@@ -70,6 +73,33 @@ function scheduleSave(get: () => EditorState): void {
   }, 650);
 }
 
+function slugifyName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** ?project= akzeptiert volle ID, ID-Präfix, Namen oder Slug. */
+function matchProject(param: string, projects: ProjectSummary[]): ProjectSummary | null {
+  const needle = param.trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    projects.find((p) => p.id === param) ??
+    projects.find((p) => p.id.toLowerCase() === needle) ??
+    projects.find((p) => p.id.toLowerCase().startsWith(needle)) ??
+    projects.find((p) => p.name.toLowerCase() === needle) ??
+    projects.find((p) => slugifyName(p.name) === needle) ??
+    null
+  );
+}
+
 function existingIds(doc: OpenFrameDocument, ids: string[]): string[] {
   const all = new Set<string>();
   for (const page of doc.pages) {
@@ -97,6 +127,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   editingTextId: null,
   saveState: "idle",
   liveConnected: false,
+  focusNodeId: null,
   past: [],
   future: [],
 
@@ -104,10 +135,35 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (bootStarted) return;
     bootStarted = true;
     try {
+      const params = new URLSearchParams(window.location.search);
+      const projectParam = params.get("project");
+      const frameParam = params.get("frame");
+      const selectParam = params.get("select");
+
       const projects = await api.listProjects();
-      const doc = projects.length ? await api.getProject(projects[0]!.id) : await api.createProject("Mein erstes Design");
+      let doc: OpenFrameDocument;
+      if (projects.length) {
+        const match = projectParam ? matchProject(projectParam, projects) : null;
+        doc = await api.getProject((match ?? projects[0]!).id);
+      } else {
+        doc = await api.createProject("Mein erstes Design");
+      }
+
       set({ booted: true, bootError: null });
       get().openProject(doc);
+
+      // Deep-Link anwenden: ?frame=<id> (Seite + Fokus), sonst ?select=<id>
+      if (frameParam) {
+        const targetPage = doc.pages.find((page) => findNode(page.children, frameParam));
+        if (targetPage) {
+          const current = get().doc;
+          if (current) set({ doc: { ...current, activePageId: targetPage.id } });
+          set({ selection: [frameParam], focusNodeId: frameParam });
+        }
+      } else if (selectParam) {
+        set({ selection: [selectParam] });
+      }
+
       await get().refreshProjects();
     } catch (error) {
       bootStarted = false;
@@ -142,6 +198,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       tool: "select",
       zoom: 1,
       pan: { x: 80, y: 80 },
+      focusNodeId: null,
     });
   },
 
@@ -182,6 +239,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })),
   setTool: (tool) => set({ tool }),
   setViewport: (zoom, pan) => set({ zoom, pan }),
+  setFocusNode: (id) => set({ focusNodeId: id }),
   setEditingText: (id) => set({ editingTextId: id }),
   setLiveConnected: (connected) => set({ liveConnected: connected }),
 

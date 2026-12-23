@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useEditor } from "./store/editor";
 import { useKeyboardShortcuts } from "./hooks/useKeyboard";
 import { useLiveBridge } from "./hooks/useLiveBridge";
@@ -49,26 +49,6 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
-
-  // Deep-Link: ?project=<id>&select=<nodeId> öffnet Projekt und Auswahl direkt.
-  const deepLinkApplied = useRef(false);
-  useEffect(() => {
-    if (!booted || !doc || deepLinkApplied.current) return;
-    deepLinkApplied.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const project = params.get("project");
-    const select = params.get("select");
-    if (project && project !== doc.id) {
-      void useEditor
-        .getState()
-        .switchProject(project)
-        .then(() => {
-          if (select) useEditor.getState().setSelection([select]);
-        });
-    } else if (select) {
-      useEditor.getState().setSelection([select]);
-    }
-  }, [booted, doc]);
 
   useEffect(() => {
     const onHide = () => {

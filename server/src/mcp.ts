@@ -12,6 +12,7 @@ import { z } from "zod";
 import WebSocket from "ws";
 import path from "node:path";
 import { promises as fs } from "node:fs";
+import { spawn } from "node:child_process";
 import {
   contrastingTextColor,
   createFrame,
@@ -29,6 +30,81 @@ import {
 } from "@openframe/shared";
 
 const SERVER_URL = (process.env.OPENFRAME_URL ?? "http://127.0.0.1:4321").replace(/\/$/, "");
+const UI_URL = (process.env.OPENFRAME_UI_URL ?? "http://localhost:5173").replace(/\/$/, "");
+/** Wurzel des OpenFrame-Checkouts – unabhängig vom aktuellen Arbeitsordner. */
+const OPENFRAME_ROOT = path.resolve(import.meta.dirname, "../..");
+
+/* ------------------------------------------------------------------ */
+/* Lokale Dienste sicherstellen (Auto-Start)                            */
+/* ------------------------------------------------------------------ */
+
+async function probe(url: string, timeoutMs = 1500): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitFor(check: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
+function startDetached(script: string, label: string): void {
+  try {
+    const child = spawn("npm", ["run", script], {
+      cwd: OPENFRAME_ROOT,
+      detached: true,
+      stdio: "ignore",
+      shell: true,
+      windowsHide: true,
+    });
+    child.unref();
+    console.error(`[openframe-mcp] ${label} automatisch gestartet (npm run ${script}).`);
+  } catch (error) {
+    console.error(`[openframe-mcp] ${label} konnte nicht gestartet werden:`, error);
+  }
+}
+
+let ensuringBackend: Promise<void> | null = null;
+
+/**
+ * Stellt sicher, dass Server (4321) und UI (5173) laufen.
+ * Startet fehlende Dienste detached im Hintergrund und wartet auf Bereitschaft.
+ */
+function ensureBackend(): Promise<void> {
+  if (ensuringBackend) return ensuringBackend;
+  ensuringBackend = (async () => {
+    const healthUrl = `${SERVER_URL}/api/health`;
+    const serverUp = await probe(healthUrl);
+    const uiUp = await probe(UI_URL);
+
+    if (!serverUp) startDetached("dev:server", "OpenFrame-Server");
+    if (!uiUp) startDetached("dev:app", "OpenFrame-UI");
+
+    if (!serverUp && !(await waitFor(() => probe(healthUrl), 45_000))) {
+      throw new Error(
+        `OpenFrame-Server konnte unter ${SERVER_URL} nicht gestartet werden. Bitte manuell starten: npm run dev (im Ordner ${OPENFRAME_ROOT}).`,
+      );
+    }
+    if (!uiUp) {
+      // UI ist für den Link nötig, darf aber etwas länger brauchen.
+      await waitFor(() => probe(UI_URL), 30_000);
+    }
+  })().finally(() => {
+    ensuringBackend = null;
+  });
+  return ensuringBackend;
+}
 
 /* ------------------------------------------------------------------ */
 /* WebSocket-Bridge zum OpenFrame-Server                                */
@@ -50,38 +126,37 @@ class Bridge {
     if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.connecting) return this.connecting;
 
-    this.connecting = new Promise<WebSocket>((resolve, reject) => {
-      const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent`;
-      const ws = new WebSocket(url);
-      const timer = setTimeout(() => {
-        ws.terminate();
-        reject(
-          new Error(
-            `OpenFrame-Server nicht erreichbar unter ${SERVER_URL}. Starte ihn mit "npm run dev:server" im Projektordner.`,
-          ),
-        );
-      }, 5000);
+    this.connecting = (async () => {
+      await ensureBackend();
+      return new Promise<WebSocket>((resolve, reject) => {
+        const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent`;
+        const ws = new WebSocket(url);
+        const timer = setTimeout(() => {
+          ws.terminate();
+          reject(new Error(`OpenFrame-Server nicht erreichbar unter ${SERVER_URL}.`));
+        }, 10_000);
 
-      ws.once("open", () => {
-        clearTimeout(timer);
-        this.ws = ws;
-        resolve(ws);
+        ws.once("open", () => {
+          clearTimeout(timer);
+          this.ws = ws;
+          resolve(ws);
+        });
+        ws.once("error", (error) => {
+          clearTimeout(timer);
+          this.ws = null;
+          reject(new Error(`Verbindung zum OpenFrame-Server fehlgeschlagen (${SERVER_URL}): ${error.message}`));
+        });
+        ws.on("message", (data) => this.handleMessage(data.toString()));
+        ws.on("close", () => {
+          this.ws = null;
+          for (const [id, pending] of this.pending) {
+            clearTimeout(pending.timer);
+            pending.reject(new Error("Verbindung zum OpenFrame-Server verloren."));
+            this.pending.delete(id);
+          }
+        });
       });
-      ws.once("error", (error) => {
-        clearTimeout(timer);
-        this.ws = null;
-        reject(new Error(`Verbindung zum OpenFrame-Server fehlgeschlagen (${SERVER_URL}): ${error.message}`));
-      });
-      ws.on("message", (data) => this.handleMessage(data.toString()));
-      ws.on("close", () => {
-        this.ws = null;
-        for (const [id, pending] of this.pending) {
-          clearTimeout(pending.timer);
-          pending.reject(new Error("Verbindung zum OpenFrame-Server verloren."));
-          this.pending.delete(id);
-        }
-      });
-    }).finally(() => {
+    })().finally(() => {
       this.connecting = null;
     });
 
@@ -138,13 +213,29 @@ async function resolveProject(explicit?: string): Promise<string> {
     return explicit;
   }
   if (activeProjectId) return activeProjectId;
+
   const { projects } = (await bridge.request({ kind: "list_projects" })) as {
     projects: Array<{ id: string }>;
   };
-  if (!projects.length) throw new Error("Noch kein Projekt vorhanden. Erstelle eines mit create_project.");
-  activeProjectId = projects[0]!.id;
+  if (projects.length) {
+    activeProjectId = projects[0]!.id;
+    return activeProjectId;
+  }
+
+  // Immer ein echtes Projekt anlegen, statt fehlzuschlagen.
+  const { project } = (await bridge.request({ kind: "create_project", name: "OpenFrame Design" })) as {
+    project: { id: string };
+  };
+  activeProjectId = project.id;
   return activeProjectId;
 }
+
+/** Direkt anklickbarer Browser-Link für ein Projekt. */
+function projectUrl(projectId: string): string {
+  return `${UI_URL}/?project=${encodeURIComponent(projectId)}`;
+}
+
+const linkHint = ` Gib dem Nutzer am Ende immer den zurückgegebenen OpenFrame-Link (${UI_URL}/?project=...) aus, damit er das Projekt direkt mit einem Klick im Browser öffnen kann.`;
 
 /* ------------------------------------------------------------------ */
 /* Schema-Bausteine                                                    */
@@ -252,14 +343,14 @@ function backgroundFillsFor(nodes: SceneNode[], id: string | undefined): Paint[]
 /* ------------------------------------------------------------------ */
 
 function textResult(value: unknown) {
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: typeof value === "string" ? value : JSON.stringify(value, null, 2),
-      },
-    ],
-  };
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  const url =
+    value && typeof value === "object" && typeof (value as { projectUrl?: unknown }).projectUrl === "string"
+      ? (value as { projectUrl: string }).projectUrl
+      : null;
+  const content: Array<{ type: "text"; text: string }> = [{ type: "text", text }];
+  if (url) content.push({ type: "text", text: `Direkt in OpenFrame öffnen: ${url}` });
+  return { content };
 }
 
 function errorResult(error: unknown) {
@@ -331,7 +422,7 @@ server.registerTool(
   "create_project",
   {
     title: "Projekt erstellen",
-    description: "Erstellt ein neues lokales OpenFrame-Projekt und aktiviert es.",
+    description: "Erstellt ein neues lokales OpenFrame-Projekt und aktiviert es." + linkHint,
     inputSchema: { name: z.string().describe("Projektname, z.B. 'Landing Page'") },
   },
   async (args) =>
@@ -340,7 +431,7 @@ server.registerTool(
         project: OpenFrameDocument;
       };
       activeProjectId = project.id;
-      return { projectId: project.id, name: project.name, createdAt: project.createdAt };
+      return { projectId: project.id, name: project.name, createdAt: project.createdAt, projectUrl: projectUrl(project.id) };
     }),
 );
 
@@ -348,7 +439,7 @@ server.registerTool(
   "open_project",
   {
     title: "Projekt öffnen",
-    description: "Wählt ein bestehendes Projekt als aktives Projekt für die folgenden Tool-Aufrufe.",
+    description: "Wählt ein bestehendes Projekt als aktives Projekt für die folgenden Tool-Aufrufe." + linkHint,
     inputSchema: { projectId: z.string() },
   },
   async (args) =>
@@ -357,7 +448,7 @@ server.registerTool(
         project: { id: string; name: string; updatedAt: string };
       };
       activeProjectId = project.id;
-      return { ...project, active: true };
+      return { ...project, active: true, projectUrl: projectUrl(project.id) };
     }),
 );
 
@@ -375,7 +466,7 @@ server.registerTool(
       const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
         document: OpenFrameDocument;
       };
-      return { projectId, document };
+      return { projectId, projectUrl: projectUrl(projectId), document };
     }),
 );
 
@@ -384,7 +475,8 @@ server.registerTool(
   {
     title: "Frame erstellen",
     description:
-      "Erstellt einen Frame (Artboard) auf der aktiven Seite. Ohne x/y wird er unter vorhandenen Inhalten platziert.",
+      "Erstellt einen Frame (Artboard) auf der aktiven Seite. Ohne x/y wird er unter vorhandenen Inhalten platziert." +
+      linkHint,
     inputSchema: {
       projectId: projectIdSchema,
       name: z.string().optional(),
@@ -425,6 +517,7 @@ server.registerTool(
         y: frame.y,
         width: frame.width,
         height: frame.height,
+        projectUrl: projectUrl(projectId),
       };
     }),
 );
@@ -436,7 +529,8 @@ server.registerTool(
     description:
       "Fügt eine Node hinzu: frame, rectangle, ellipse, text, vector, group oder card (Karte mit Radius + Schatten). " +
       "Fills akzeptieren Farbstrings, Verlaufs-Objekte oder Effekt-Arrays. " +
-      nodeModelHint,
+      nodeModelHint +
+      linkHint,
     inputSchema: {
       type: z.enum(["frame", "rectangle", "ellipse", "text", "vector", "group", "card"]),
       projectId: projectIdSchema,
@@ -493,6 +587,7 @@ server.registerTool(
         y: node.y,
         width: node.width,
         height: node.height,
+        projectUrl: projectUrl(projectId),
       };
     }),
 );
@@ -559,7 +654,7 @@ server.registerTool(
         projectId,
         ops: [{ op: "add_page", page, setActive: true }],
       });
-      return { projectId, pageId: page.id, name: page.name };
+      return { projectId, pageId: page.id, name: page.name, projectUrl: projectUrl(projectId) };
     }),
 );
 
@@ -568,7 +663,8 @@ server.registerTool(
   {
     title: "Frame exportieren",
     description:
-      "Exportiert einen Frame als SVG oder hochauflösendes PNG (scale, Standard 2) nach ./exports und gibt den Dateipfad zurück. PNG benötigt das geöffnete Frontend.",
+      "Exportiert einen Frame als SVG oder hochauflösendes PNG (scale, Standard 2) nach ./exports und gibt den Dateipfad zurück. PNG benötigt das geöffnete Frontend." +
+      linkHint,
     inputSchema: {
       projectId: projectIdSchema,
       frameId: z.string(),
@@ -605,6 +701,7 @@ server.registerTool(
           width: result.width,
           height: result.height,
           svgPreview: result.svg.slice(0, 1200),
+          projectUrl: projectUrl(projectId),
         };
       }
 
@@ -612,7 +709,7 @@ server.registerTool(
       const file = path.join(exportsDir, `${safeName}.png`);
       const base64 = result.png.replace(/^data:image\/png;base64,/, "");
       await fs.writeFile(file, Buffer.from(base64, "base64"));
-      return { path: file, format, width: result.width, height: result.height };
+      return { path: file, format, width: result.width, height: result.height, projectUrl: projectUrl(projectId) };
     }),
 );
 
