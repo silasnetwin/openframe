@@ -111,9 +111,17 @@ app.post("/api/exports", async (request) => {
 });
 
 app.get("/ws", { websocket: true }, (socket, request) => {
-  const query = request.query as Record<string, string | undefined>;
-  const role = query.role === "agent" ? "agent" : "editor";
-  hub.attach(socket, role, query.projectId, query.name ?? query.agentName ?? query.agent);
+  const raw = request.query as Record<string, unknown>;
+  const firstString = (key: string): string | undefined => {
+    const value = raw[key];
+    if (Array.isArray(value)) return value[0];
+    if (typeof value === "string") return value;
+    return undefined;
+  };
+  const role = firstString("role") === "agent" ? "agent" : "editor";
+  const projectId = firstString("projectId");
+  const name = firstString("name") ?? firstString("agentName") ?? firstString("agent");
+  hub.attach(socket, role, projectId, name);
 });
 
 // Gebautes Frontend unter derselben URL ausliefern (npm run build).
