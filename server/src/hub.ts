@@ -47,7 +47,23 @@ const WS_TIMEOUT = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.mi
 export class Hub {
   private clients = new Map<WebSocket, Client>();
   private pending = new Map<string, Pending>();
+  /** Laufende headless Read-Modify-Write-Sequenzen pro Projekt (serialisiert, verhindert Lost Updates). */
+  private projectQueues = new Map<string, Promise<void>>();
   private seq = 0;
+
+  private enqueueProjectTask<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.projectQueues.get(projectId) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(task);
+    const tail: Promise<void> = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.projectQueues.set(projectId, tail);
+    void tail.finally(() => {
+      if (this.projectQueues.get(projectId) === tail) this.projectQueues.delete(projectId);
+    });
+    return run;
+  }
 
   constructor(private log: (message: string) => void = () => {}) {}
 
@@ -196,12 +212,15 @@ export class Hub {
       case "get_document":
         return { document: await readProject(request.projectId) };
 
-      case "apply_ops": {
-        const doc = await readProject(request.projectId);
-        const next = applyOps(doc, request.ops);
-        await writeProject(request.projectId, next);
-        return { document: next };
-      }
+      case "apply_ops":
+        // Read-Modify-Write pro Projekt serialisieren, damit gleichzeitige
+        // Agent-Requests keine Änderungen gegenseitig überschreiben.
+        return this.enqueueProjectTask(request.projectId, async () => {
+          const doc = await readProject(request.projectId);
+          const next = applyOps(doc, request.ops);
+          await writeProject(request.projectId, next);
+          return { document: next };
+        });
 
       case "export_frame": {
         if (request.format === "png") {
