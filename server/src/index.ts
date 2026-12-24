@@ -45,7 +45,7 @@ await app.register(websocket);
 
 const hub = new Hub((message) => app.log.info(message));
 
-app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.2.2" }));
+app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.2.3" }));
 
 /** Alle Pfade/Snippets/Prompt für „Connect to your agent“ (oben rechts im Editor). */
 app.get("/api/agent-connect", async () => buildAgentConnect(hub.stats()));

@@ -417,7 +417,7 @@ function normalizePatch(patch: Record<string, unknown>): Record<string, unknown>
 /* ------------------------------------------------------------------ */
 
 const server = new McpServer(
-  { name: "openframe", version: "0.2.2" },
+  { name: "openframe", version: "0.2.3" },
   {
     instructions:
       "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node (oder add_image für Bilder) für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
