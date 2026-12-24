@@ -32,6 +32,32 @@ const iconPath = packaged
 let serverChild = null;
 let mainWindow = null;
 
+/* ------------------------------------------------------------------ */
+/* Logging (#46): Datei unter userData/logs/openframe.log, rotierend  */
+/* ------------------------------------------------------------------ */
+const LOG_DIR = path.join(app.getPath("userData"), "logs");
+const LOG_FILE = path.join(LOG_DIR, "openframe.log");
+const LOG_MAX_BYTES = 1024 * 1024;
+
+function appendLog(message) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    try {
+      if (fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) fs.renameSync(LOG_FILE, `${LOG_FILE}.old`);
+    } catch { /* keine Log-Datei yet */ }
+    const line = `[${new Date().toISOString()}] ${message}\n`;
+    fs.appendFileSync(LOG_FILE, line, "utf8");
+  } catch { /* Logging darf nie die App crashen */ }
+  console.error(`[openframe-desktop] ${message}`);
+}
+
+process.on("uncaughtException", (error) => {
+  appendLog(`uncaughtException: ${error?.stack || error}`);
+});
+process.on("unhandledRejection", (reason) => {
+  appendLog(`unhandledRejection: ${reason?.stack || reason}`);
+});
+
 // Lightweight: kein persistentes Sync-/Occlusion-Tracking – Chromium darf
 // verdeckte Fenster stärker drosseln. Spart CPU/RAM, wenn die App nicht im Fokus ist.
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
@@ -97,12 +123,20 @@ async function ensureServer() {
     : [process.execPath, [serverEntry]]; // Dev: echtes Node aus ELECTRON_RUN_AS_NODE-freier Umgebung
   serverChild = spawn(packaged ? command : "node", args, {
     env: serverEnv(),
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
+  const forward = (stream) =>
+    stream?.on("data", (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) appendLog(`server: ${line}`);
+    });
+  forward(serverChild.stdout);
+  forward(serverChild.stderr);
+  serverChild.on("error", (error) => appendLog(`Server-Prozess Fehler: ${error.message}`));
   serverChild.on("exit", (code) => {
-    if (code && code !== 0) console.error(`[openframe-desktop] Server beendet mit Code ${code}`);
+    appendLog(`Server beendet mit Code ${code}`);
   });
+  appendLog(`Server gestartet (Port ${PORT}), Log: ${LOG_FILE}`);
   return waitForHealth();
 }
 

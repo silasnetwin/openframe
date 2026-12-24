@@ -47,7 +47,7 @@ Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official 
 - Export as SVG, PNG (2×) or JSON.
 
 ### 🤖 AI-Native MCP Server
-- Built-in MCP server over stdio (`server/src/mcp.ts`) with 12 design tools.
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 17 design tools.
 - Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
 - Works headless too: without the editor, the server applies changes directly to the project file.
 - Export frames as high-resolution SVG or PNG straight from the agent.
@@ -124,6 +124,9 @@ MCP config snippets.
 
 > Note: without code signing, Windows SmartScreen may warn on first launch
 > (“More info” → “Run anyway”).
+
+> Desktop diagnostics: the app writes a rotating log to `%APPDATA%\OpenFrame\logs\openframe.log`
+> (server output, crashes and unhandled errors) – include it when reporting desktop problems.
 
 ## MCP Integration
 
@@ -230,7 +233,12 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `update_node` | Patch node properties (nested objects merge, arrays replace) |
 | `delete_node` | Delete a node and all of its children |
 | `add_page` | Add a page to the project |
-| `apply_ops` | Apply several scene operations (add/update/delete nodes, pages) atomically in one call – the efficient path for larger changes |
+| `apply_ops` | Apply several scene operations (add/update/delete/move nodes, pages) atomically in one call – the efficient path for larger changes; `move_node` moves a node to another parent/index, `move_page` reorders pages |
+| `rename_project` | Rename a project |
+| `duplicate_project` | Duplicate a project |
+| `delete_project` | Move a project to the trash (restorable for 30 days, see below) |
+| `rename_page` | Rename a page |
+| `delete_page` | Delete a page (the last page cannot be deleted) |
 | `export_frame` | Export a frame as SVG or high-resolution PNG to `./exports` |
 
 ### Example prompt
@@ -312,7 +320,10 @@ Local JSON API served by `server/src/index.ts`. Errors always have the shape `{ 
 | PUT | `/api/projects/:id` | Full document | `{ ok, project }` (atomic write with history snapshot) |
 | PATCH | `/api/projects/:id` | `{ name }` | `{ ok, project }` |
 | POST | `/api/projects/:id/duplicate` | `{ name? }` | Duplicated document |
-| DELETE | `/api/projects/:id` | – | `{ ok }` |
+| DELETE | `/api/projects/:id` | – | `{ ok, trashed: true }` (soft-delete into `projects/.trash/`, 30-day retention) |
+| GET | `/api/projects/trash` | – | `{ items }` trashed projects |
+| POST | `/api/projects/trash/:name/restore` | – | Restored document |
+| DELETE | `/api/projects/trash/:name` | – | `{ ok }` (permanent) |
 | POST | `/api/assets` | `{ filename, mime?, data }` (Base64/Data-URL, max. 15 MB) | `{ file, url }` |
 | GET | `/api/assets/:name` | – | Image bytes (immutable cache header) |
 | POST | `/api/exports` | `{ filename, data }` (Base64/Data-URL) | `{ file, bytes }` |

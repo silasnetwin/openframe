@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
+import { api } from "../lib/api";
 import { insertImageFiles } from "../lib/imageInsert";
 // Connect-Panel erst laden, wenn es gebraucht wird (kleinerer Start-Bundle).
 const AgentConnectButton = lazy(() =>
@@ -74,6 +75,8 @@ function ProjectMenu() {
   const [search, setSearch] = useState("");
   const [sortMode, setSortMode] = useState<"updatedAt" | "name" | "nodeCount">("updatedAt");
   const [importError, setImportError] = useState<string | null>(null);
+  const [trashItems, setTrashItems] = useState<Awaited<ReturnType<typeof api.listTrash>>>([]);
+  const [trashConfirmFile, setTrashConfirmFile] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const visibleProjects = projects
@@ -144,7 +147,10 @@ function ProjectMenu() {
           onClick={() => {
             const next = !open;
             setOpen(next);
-            if (next) void refreshProjects();
+            if (next) {
+              void refreshProjects();
+              void api.listTrash().then(setTrashItems).catch(() => setTrashItems([]));
+            }
           }}
           className="flex h-6 max-w-[220px] items-center gap-1 rounded px-1.5 text-[11px] text-muted transition-colors hover:bg-panel-2 hover:text-text"
         >
@@ -315,9 +321,64 @@ function ProjectMenu() {
           >
             <Upload className="h-3 w-3" /> Projekt importieren (.openframe.json)
           </button>
+          {trashItems.length > 0 && (
+            <>
+              <div className="my-1 h-px bg-line" />
+              <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-faint">
+                Papierkorb (30 Tage)
+              </div>
+              {trashItems.map((item) => (
+                <div key={item.file} className="flex items-center gap-1 px-2 py-1 text-[11px] text-muted">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-text">{item.name}</span>
+                    <span className="block text-[9px] text-faint">gelöscht {relativeDate(item.deletedAt)}</span>
+                  </span>
+                  {trashConfirmFile === item.file ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button
+                        onClick={() => {
+                          void api.deleteTrashPermanently(item.file).then(() => api.listTrash().then(setTrashItems));
+                          setTrashConfirmFile(null);
+                        }}
+                        className="rounded bg-danger px-1.5 py-0.5 text-[9px] font-medium text-white"
+                      >
+                        Endgültig
+                      </button>
+                      <button onClick={() => setTrashConfirmFile(null)} className="rounded px-1 py-0.5 text-[9px] text-muted hover:text-text">
+                        Abbrechen
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button
+                        onClick={() => {
+                          void api.restoreTrash(item.file).then(async (doc) => {
+                            await api.listTrash().then(setTrashItems).catch(() => {});
+                            setOpen(false);
+                            await switchProject(doc.id);
+                          });
+                        }}
+                        className="rounded border border-line px-1.5 py-0.5 text-[9px] text-muted transition-colors hover:border-accent/60 hover:text-accent"
+                      >
+                        Wiederherstellen
+                      </button>
+                      <button
+                        onClick={() => setTrashConfirmFile(item.file)}
+                        title="Endgültig löschen"
+                        className="flex h-5 w-5 items-center justify-center rounded text-faint transition-colors hover:bg-panel-2 hover:text-danger"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
           <p className="px-2 pb-1 pt-1.5 text-[9px] leading-relaxed text-faint">
             Projekte liegen lokal in <span className="font-mono text-muted">./projects/</span> als{" "}
-            <span className="font-mono text-muted">.openframe.json</span>.
+            <span className="font-mono text-muted">.openframe.json</span>. Gelöschte Projekte landen im Papierkorb
+            (30 Tage, wiederherstellbar).
           </p>
         </div>
       )}

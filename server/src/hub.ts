@@ -3,9 +3,12 @@ import type { AgentRequest, OpenFrameDocument } from "@openframe/shared";
 import { applyOps, renderNodeSvg } from "@openframe/shared";
 import {
   createProject,
+  deleteProject,
+  duplicateProject,
   findNodeInDocument,
   listProjects,
   readProject,
+  renameProject,
   writeProject,
 } from "./storage.js";
 
@@ -151,6 +154,19 @@ export class Hub {
   private async handleAgentRequest(request: AgentRequest): Promise<unknown> {
     if (request.kind === "list_projects") return { projects: await listProjects() };
     if (request.kind === "create_project") return { project: await createProject(request.name) };
+    if (request.kind === "rename_project") {
+      const doc = await renameProject(request.projectId, request.name);
+      return { project: { id: doc.id, name: doc.name, updatedAt: doc.updatedAt } };
+    }
+    if (request.kind === "duplicate_project") {
+      const doc = await duplicateProject(request.projectId, request.name);
+      return { project: doc, projectUrlId: doc.id };
+    }
+    if (request.kind === "delete_project") {
+      // Soft-Delete (#54): landet im Papierkorb, nicht endgültig gelöscht.
+      await deleteProject(request.projectId);
+      return { deleted: request.projectId, trashed: true };
+    }
     if (request.kind === "open_project") {
       const doc = await readProject(request.projectId);
       return { project: { id: doc.id, name: doc.name, updatedAt: doc.updatedAt } };

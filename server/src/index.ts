@@ -13,9 +13,12 @@ import {
   assertDocument,
   createProject,
   deleteProject,
+  deleteTrashItemPermanently,
   duplicateProject,
   importProject,
   listProjects,
+  listTrash,
+  restoreTrashItem,
   readAsset,
   readProject,
   renameProject,
@@ -98,6 +101,18 @@ app.post<{ Params: { id: string } }>("/api/projects/:id/duplicate", async (reque
 
 app.delete<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
   await deleteProject(request.params.id);
+  return { ok: true, trashed: true };
+});
+
+// ---- Papierkorb (#54) ----
+app.get("/api/projects/trash", async () => ({ items: await listTrash() }));
+
+app.post<{ Params: { name: string } }>("/api/projects/trash/:name/restore", async (request) =>
+  restoreTrashItem(request.params.name),
+);
+
+app.delete<{ Params: { name: string } }>("/api/projects/trash/:name", async (request) => {
+  await deleteTrashItemPermanently(request.params.name);
   return { ok: true };
 });
 

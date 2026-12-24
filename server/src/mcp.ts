@@ -806,11 +806,95 @@ server.registerTool(
 );
 
 server.registerTool(
+  "rename_project",
+  {
+    title: "Projekt umbenennen",
+    description: "Benennt ein bestehendes Projekt um (entspricht PATCH /api/projects/:id).",
+    inputSchema: { projectId: z.string(), name: z.string().min(1) },
+  },
+  async (args) =>
+    run(async () => {
+      const { project } = (await bridge.request({ kind: "rename_project", projectId: args.projectId, name: args.name })) as {
+        project: { id: string; name: string };
+      };
+      if (activeProjectId === args.projectId) activeProjectId = project.id;
+      return { projectId: project.id, name: project.name, projectUrl: projectUrl(project.id) };
+    }),
+);
+
+server.registerTool(
+  "duplicate_project",
+  {
+    title: "Projekt duplizieren",
+    description: "Dupliziert ein Projekt (inkl. aller Seiten/Nodes) unter neuem Namen." + linkHint,
+    inputSchema: { projectId: z.string(), name: z.string().optional() },
+  },
+  async (args) =>
+    run(async () => {
+      const { project } = (await bridge.request({ kind: "duplicate_project", projectId: args.projectId, name: args.name })) as {
+        project: OpenFrameDocument;
+      };
+      return { projectId: project.id, name: project.name, createdAt: project.createdAt, projectUrl: projectUrl(project.id) };
+    }),
+);
+
+server.registerTool(
+  "delete_project",
+  {
+    title: "Projekt löschen (Papierkorb)",
+    description:
+      "DESTRUKTIV: Verschiebt ein Projekt in den Papierkorb (projects/.trash/, 30 Tage Aufbewahrung) – aus dem Editor heraus wiederherstellbar, nicht sofort endgültig gelöscht (#54).",
+    inputSchema: { projectId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      await bridge.request({ kind: "delete_project", projectId: args.projectId });
+      if (activeProjectId === args.projectId) activeProjectId = null;
+      return { deleted: args.projectId, trashed: true, note: "Im Papierkorb wiederherstellbar (Editor-Projektmenü), endgültige Löschung nach 30 Tagen." };
+    }),
+);
+
+server.registerTool(
+  "rename_page",
+  {
+    title: "Seite umbenennen",
+    description: "Benennt eine Seite eines Projekts um (update_page mit name).",
+    inputSchema: { projectId: projectIdSchema, pageId: z.string(), name: z.string().min(1) },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "update_page", pageId: args.pageId, patch: { name: args.name } }],
+      });
+      return { projectId, pageId: args.pageId, name: args.name, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "delete_page",
+  {
+    title: "Seite löschen",
+    description: "Löscht eine Seite inklusive aller Nodes darauf. Die letzte Seite eines Projekts kann nicht gelöscht werden.",
+    inputSchema: { projectId: projectIdSchema, pageId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await bridge.request({ kind: "apply_ops", projectId, ops: [{ op: "delete_page", pageId: args.pageId }] });
+      return { projectId, deletedPageId: args.pageId, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
   "apply_ops",
   {
     title: "Mehrere Operationen atomar anwenden",
     description:
-      "Führt mehrere Szenegraph-Operationen in einem Tool-Call aus (add_node, update_node, delete_node, add_page, update_page, delete_page, set_active_page). " +
+      "Führt mehrere Szenegraph-Operationen in einem Tool-Call aus (add_node, update_node, delete_node, move_node, add_page, update_page, delete_page, set_active_page, move_page). " +
+      "move_node verschiebt eine Node in einen anderen Parent / an eine andere Position (parentId + index), move_page ordnet Seiten neu. " +
       "Effizientester Weg für größere Änderungen: ein Call statt vieler add_node/update_node-Aufrufe. Operationen werden nacheinander angewendet; schlägt eine fehl, meldet das Tool den Fehler." +
       linkHint,
     inputSchema: {

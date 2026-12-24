@@ -200,6 +200,47 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
       break;
     }
 
+    case "move_node": {
+      // Node heraustrennen, dann (ggf. in anderem Parent) an Position `index` einfügen (#67).
+      // parentId === undefined: nur Reihenfolge im bisherigen Parent ändern;
+      // parentId === null: an die Seitenwurzel verschieben;
+      // parentId = <id>: in diesen Parent verschieben (auch seitenübergreifend).
+      const sourcePage = findPageContaining(next, op.nodeId);
+      if (!sourcePage) throw new Error(`Node ${op.nodeId} nicht gefunden`);
+      const sourceParent = findParent(sourcePage.children, op.nodeId);
+      const sourceList = sourceParent ? sourceParent.children! : sourcePage.children;
+      const fromIndex = sourceList.findIndex((n) => n.id === op.nodeId);
+      const [node] = sourceList.splice(fromIndex, 1);
+
+      let targetList: SceneNode[];
+      if (op.parentId === undefined) {
+        targetList = sourceList;
+      } else if (op.parentId === null) {
+        targetList = sourcePage.children;
+      } else {
+        if (nodeContains(node!, op.parentId)) {
+          throw new Error("Eine Node kann nicht in sich selbst oder einen ihrer Nachfahren verschoben werden");
+        }
+        const parentPage = findPageContaining(next, op.parentId);
+        if (!parentPage) throw new Error(`Ziel-Parent ${op.parentId} nicht gefunden`);
+        const parent = findNode(parentPage.children, op.parentId)!;
+        parent.children = parent.children ?? [];
+        targetList = parent.children;
+      }
+      const at = op.index === undefined ? targetList.length : Math.max(0, Math.min(op.index, targetList.length));
+      targetList.splice(at, 0, node!);
+      break;
+    }
+
+    case "move_page": {
+      const from = next.pages.findIndex((p) => p.id === op.pageId);
+      if (from < 0) throw new Error(`Seite ${op.pageId} nicht gefunden`);
+      const [page] = next.pages.splice(from, 1);
+      const at = Math.max(0, Math.min(op.index, next.pages.length));
+      next.pages.splice(at, 0, page!);
+      break;
+    }
+
     case "add_page": {
       next.pages.push(structuredClone(op.page));
       if (op.setActive) next.activePageId = op.page.id;
@@ -226,7 +267,7 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
   }
 
   // Auto-Layout: betroffene Frames sofort neu anordnen (Teil dieser Operation, #12).
-  if (op.op === "add_node" || op.op === "update_node" || op.op === "delete_node") {
+  if (op.op === "add_node" || op.op === "update_node" || op.op === "delete_node" || op.op === "move_node") {
     for (const page of next.pages) reflowAutoLayout(page.children);
   }
 

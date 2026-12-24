@@ -31,6 +31,14 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - Performance baseline script (`npm run bench`) (#44)
 - MCP negative-case checks in the smoke test (#57)
 - `engines: node >=22` in all packages; single-source app version for health endpoint and MCP info (#24, #25)
+- MCP tools for project rename/duplicate/delete and page rename/delete (17 tools total) (#66)
+- `move_node` / `move_page` scene ops (reorder + reparent via agent/`apply_ops`) (#67)
+- Deep document validation in `assertDocument` with node/field-specific errors (#68)
+- Trash for deleted projects: soft-delete, restore, permanent delete, 30-day retention (#54)
+- Desktop log file (`%APPDATA%\OpenFrame\logs\openframe.log`) incl. crash handlers and server output (#46)
+
+### Changed
+- Dependabot updates merged: GitHub Actions (checkout/setup-node v7, action-gh-release v3), concurrently 10, Vitest 5, Electron 45 (desktop smoke-tested)
 
 ## [0.3.0] – 2026-12-24
 

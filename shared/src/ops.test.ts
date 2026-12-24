@@ -88,6 +88,41 @@ describe("ops", () => {
     expect(row2.children![1]!.x).toBe(90);
   });
 
+  it("reorders and moves nodes between parents via move_node (#67)", () => {
+    const doc = createDocument("T");
+    const frameA = createNode("frame", { name: "A" });
+    const frameB = createNode("frame", { name: "B" });
+    const n1 = createNode("rectangle", { name: "N1" });
+    const n2 = createNode("rectangle", { name: "N2" });
+    const n3 = createNode("rectangle", { name: "N3" });
+    const built = applyOps(doc, [
+      { op: "add_node", node: frameA, parentId: null },
+      { op: "add_node", node: frameB, parentId: null },
+      { op: "add_node", node: n1, parentId: frameA.id },
+      { op: "add_node", node: n2, parentId: frameA.id },
+      { op: "add_node", node: n3, parentId: frameA.id },
+    ]);
+    // Reorder within A: N3 to the front
+    const reordered = applyOp(built, { op: "move_node", nodeId: n3.id, index: 0 });
+    expect(findNode(getActivePage(reordered).children, frameA.id)!.children!.map((n) => n.name)).toEqual(["N3", "N1", "N2"]);
+    // Move N1 into B at index 0
+    const moved = applyOp(reordered, { op: "move_node", nodeId: n1.id, parentId: frameB.id, index: 0 });
+    expect(findNode(getActivePage(moved).children, frameB.id)!.children!.map((n) => n.name)).toEqual(["N1"]);
+    expect(findNode(getActivePage(moved).children, frameA.id)!.children!.map((n) => n.name)).toEqual(["N3", "N2"]);
+    // Moving a frame into its own descendant is rejected
+    expect(() => applyOp(moved, { op: "move_node", nodeId: frameA.id, parentId: n2.id })).toThrow(/Nachfahren|selbst/);
+  });
+
+  it("reorders pages via move_page (#67)", () => {
+    const doc = createDocument("T");
+    const withPage = applyOps(doc, [
+      { op: "add_page", page: { id: "page_2", name: "Zwei", children: [] } },
+      { op: "add_page", page: { id: "page_3", name: "Drei", children: [] } },
+    ]);
+    const moved = applyOp(withPage, { op: "move_page", pageId: "page_3", index: 0 });
+    expect(moved.pages.map((p) => p.id)).toEqual(["page_3", doc.pages[0]!.id, "page_2"]);
+  });
+
   it("clones a node with fresh ids and offset", () => {
     const node = createNode("frame", { name: "F", x: 5, y: 5 });
     node.children = [createNode("rectangle", { name: "C" })];

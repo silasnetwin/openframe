@@ -66,6 +66,76 @@ export function assertDocument(value: unknown): asserts value is OpenFrameDocume
     }
   }
   if (typeof doc.activePageId !== "string") throw Object.assign(new Error("activePageId fehlt"), { statusCode: 400 });
+  if (!doc.pages.some((page) => page.id === doc.activePageId)) {
+    throw Object.assign(new Error(`activePageId verweist auf eine unbekannte Seite: ${doc.activePageId}`), { statusCode: 400 });
+  }
+  for (const page of doc.pages) validateNodeList(page.children, `Seite "${page.name ?? page.id}"`);
+}
+
+const NODE_TYPES = new Set(["frame", "group", "rectangle", "ellipse", "text", "vector", "image"]);
+
+/**
+ * Tiefe Node-Validierung (#68): defekte Geometrie/Typen werden beim
+ * Speichern/Laden mit Node-ID + Feld abgelehnt, statt im Renderer zu crashen.
+ * Bewusst permissiv, wo der Renderer tolerant ist (optionale Felder dürfen fehlen).
+ */
+function validateNodeList(nodes: unknown[], where: string): void {
+  if (!Array.isArray(nodes)) {
+    throw Object.assign(new Error(`Ungültige children-Liste in ${where} (erwartet: Array)`), { statusCode: 400 });
+  }
+  for (const node of nodes) validateNode(node, where);
+}
+
+function validateNode(node: unknown, where: string): void {
+  const fail = (message: string): never => {
+    throw Object.assign(new Error(`Ungültige Node in ${where}: ${message}`), { statusCode: 400 });
+  };
+  if (!node || typeof node !== "object" || Array.isArray(node)) fail("Eintrag ist kein Objekt");
+  const n = node as Record<string, unknown>;
+  const idLabel = typeof n.id === "string" && n.id ? `"${n.id}"` : "(ohne ID)";
+  if (typeof n.id !== "string" || !n.id) fail(`${idLabel} besitzt keine gültige id`);
+  if (typeof n.type !== "string" || !NODE_TYPES.has(n.type)) {
+    fail(`Node ${idLabel} besitzt einen ungültigen type: ${String(n.type)}`);
+  }
+  for (const field of ["x", "y", "width", "height"] as const) {
+    const value = n[field];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      fail(`Node ${idLabel} (${String(n.type)}): Feld "${field}" muss eine endliche Zahl sein, war: ${String(value)}`);
+    }
+    if ((field === "width" || field === "height") && (value as number) < 0) {
+      fail(`Node ${idLabel} (${String(n.type)}): Feld "${field}" darf nicht negativ sein`);
+    }
+  }
+  for (const field of ["rotation", "opacity"] as const) {
+    if (n[field] !== undefined && (typeof n[field] !== "number" || !Number.isFinite(n[field] as number))) {
+      fail(`Node ${idLabel}: Feld "${field}" muss eine endliche Zahl sein`);
+    }
+  }
+  for (const field of ["fills", "strokes", "effects"] as const) {
+    if (n[field] !== undefined && !Array.isArray(n[field])) {
+      fail(`Node ${idLabel}: Feld "${field}" muss ein Array sein`);
+    }
+  }
+  if (n.cornerRadius !== undefined) {
+    if (!n.cornerRadius || typeof n.cornerRadius !== "object" || Array.isArray(n.cornerRadius)) {
+      fail(`Node ${idLabel}: cornerRadius muss ein Objekt sein`);
+    }
+    for (const [key, value] of Object.entries(n.cornerRadius as Record<string, unknown>)) {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        fail(`Node ${idLabel}: cornerRadius.${key} muss eine endliche Zahl sein`);
+      }
+    }
+  }
+  if (n.text !== undefined) {
+    if (!n.text || typeof n.text !== "object" || Array.isArray(n.text)) {
+      fail(`Node ${idLabel}: text muss ein Objekt sein`);
+    }
+    const text = n.text as Record<string, unknown>;
+    if (text.content !== undefined && typeof text.content !== "string") {
+      fail(`Node ${idLabel}: text.content muss ein String sein`);
+    }
+  }
+  if (n.children !== undefined) validateNodeList(n.children as unknown[], `Node ${idLabel}`);
 }
 
 export function summarizeProject(doc: OpenFrameDocument): ProjectSummary {
@@ -172,12 +242,122 @@ export async function writeProject(id: string, doc: OpenFrameDocument): Promise<
   return normalized;
 }
 
-export async function deleteProject(id: string): Promise<void> {
+export const TRASH_DIR = path.join(PROJECTS_DIR, ".trash");
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const TRASH_FILE_PATTERN = /^([a-zA-Z0-9_-]+)__(\d+)\.openframe\.json$/;
+
+function trashFilePath(name: string): string {
+  if (!TRASH_FILE_PATTERN.test(name)) {
+    throw Object.assign(new Error("Ungültiger Papierkorb-Dateiname"), { statusCode: 400 });
+  }
+  return path.join(TRASH_DIR, name);
+}
+
+/** Alte Papierkorb-Einträge (älter als die Aufbewahrungsfrist) endgültig entfernen (#54). */
+export async function cleanupTrash(): Promise<void> {
+  let entries: string[];
   try {
-    await fs.unlink(projectPath(id));
+    entries = await fs.readdir(TRASH_DIR);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const entry of entries) {
+    const match = TRASH_FILE_PATTERN.exec(entry);
+    if (!match) continue;
+    if (now - Number(match[2]) > TRASH_RETENTION_MS) {
+      await fs.unlink(path.join(TRASH_DIR, entry)).catch(() => {});
+    }
+  }
+}
+
+export interface TrashItem {
+  file: string;
+  projectId: string;
+  deletedAt: string;
+  name: string;
+  nodeCount: number;
+}
+
+export async function listTrash(): Promise<TrashItem[]> {
+  await cleanupTrash();
+  await fs.mkdir(TRASH_DIR, { recursive: true });
+  const entries = await fs.readdir(TRASH_DIR);
+  const items: TrashItem[] = [];
+  for (const entry of entries) {
+    const match = TRASH_FILE_PATTERN.exec(entry);
+    if (!match) continue;
+    let name = match[1]!;
+    let nodeCount = 0;
+    try {
+      const doc = JSON.parse(await fs.readFile(path.join(TRASH_DIR, entry), "utf8")) as OpenFrameDocument;
+      name = doc.name || name;
+      nodeCount = doc.pages?.reduce((sum, page) => sum + countNodes(page.children ?? []), 0) ?? 0;
+    } catch {
+      /* Metadaten optional – Eintrag bleibt listbar */
+    }
+    items.push({
+      file: entry,
+      projectId: match[1]!,
+      deletedAt: new Date(Number(match[2])).toISOString(),
+      name,
+      nodeCount,
+    });
+  }
+  return items.sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : -1));
+}
+
+/** Soft-Delete (#54): Projekt in den Papierkorb verschieben statt endgültig zu löschen. */
+export async function deleteProject(id: string): Promise<void> {
+  const source = projectPath(id);
+  await fs.mkdir(TRASH_DIR, { recursive: true });
+  const target = path.join(TRASH_DIR, `${id}__${Date.now()}${EXT}`);
+  try {
+    await fs.rename(source, target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw Object.assign(new Error(`Projekt ${id} nicht gefunden`), { statusCode: 404 });
+    }
+    throw error;
+  }
+  await cleanupTrash();
+}
+
+/** Ehemaliges Projekt aus dem Papierkorb wiederherstellen (#54). */
+export async function restoreTrashItem(file: string): Promise<OpenFrameDocument> {
+  const source = trashFilePath(file);
+  let raw: string;
+  try {
+    raw = await fs.readFile(source, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error(`Papierkorb-Eintrag ${file} nicht gefunden`), { statusCode: 404 });
+    }
+    throw error;
+  }
+  const doc = JSON.parse(raw) as OpenFrameDocument;
+  assertDocument(doc);
+  const originalId = TRASH_FILE_PATTERN.exec(file)![1]!;
+  let targetId = originalId;
+  try {
+    await fs.access(projectPath(targetId));
+    targetId = await uniqueProjectId(doc.name || originalId);
+  } catch {
+    /* ID ist frei */
+  }
+  doc.id = targetId;
+  const restored = await writeProject(targetId, doc);
+  await fs.unlink(source).catch(() => {});
+  return restored;
+}
+
+/** Papierkorb-Eintrag endgültig löschen (#54). */
+export async function deleteTrashItemPermanently(file: string): Promise<void> {
+  try {
+    await fs.unlink(trashFilePath(file));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error(`Papierkorb-Eintrag ${file} nicht gefunden`), { statusCode: 404 });
     }
     throw error;
   }

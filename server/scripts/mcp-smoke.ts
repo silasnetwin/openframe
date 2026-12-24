@@ -176,6 +176,18 @@ if (liveProjectId) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Projekt-/Seiten-Tools (#66) an einem Wegwerf-Projekt                */
+/* ------------------------------------------------------------------ */
+const temp = (await call("create_project", { name: "Smoke Temp" })) as { projectId: string };
+await call("rename_project", { projectId: temp.projectId, name: "Smoke Temp Renamed" });
+const tempCopy = (await call("duplicate_project", { projectId: temp.projectId })) as { projectId: string };
+const tempPage = (await call("add_page", { projectId: temp.projectId, name: "Smoke Seite" })) as { pageId: string };
+await call("rename_page", { projectId: temp.projectId, pageId: tempPage.pageId, name: "Umbenannte Seite" });
+await call("delete_page", { projectId: temp.projectId, pageId: tempPage.pageId });
+await call("delete_project", { projectId: tempCopy.projectId });
+await call("delete_project", { projectId: temp.projectId });
+
+/* ------------------------------------------------------------------ */
 /* Negativfälle (#57): Fehler müssen als lesbares isError-Ergebnis     */
 /* zurückkommen – keine Exceptions/Stacks, keine stillen Erfolge.     */
 /* ------------------------------------------------------------------ */

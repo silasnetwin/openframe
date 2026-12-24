@@ -84,8 +84,18 @@ export const api = {
   importProject: (doc: OpenFrameDocument): Promise<OpenFrameDocument> =>
     request("/api/projects/import", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(doc) }),
 
-  deleteProject: (id: string): Promise<{ ok: boolean }> =>
+  deleteProject: (id: string): Promise<{ ok: boolean; trashed?: boolean }> =>
     request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listTrash: async (): Promise<
+    Array<{ file: string; projectId: string; deletedAt: string; name: string; nodeCount: number }>
+  > => (await request<{ items: Array<{ file: string; projectId: string; deletedAt: string; name: string; nodeCount: number }> }>("/api/projects/trash")).items,
+
+  restoreTrash: (file: string): Promise<OpenFrameDocument> =>
+    request(`/api/projects/trash/${encodeURIComponent(file)}/restore`, { method: "POST" }),
+
+  deleteTrashPermanently: (file: string): Promise<{ ok: boolean }> =>
+    request(`/api/projects/trash/${encodeURIComponent(file)}`, { method: "DELETE" }),
 
   uploadAsset: (filename: string, data: string): Promise<{ file: string; url: string }> =>
     request("/api/assets", {

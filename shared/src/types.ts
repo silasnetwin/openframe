@@ -246,6 +246,9 @@ export interface ProjectSummary {
 export type AgentRequest =
   | { kind: "list_projects" }
   | { kind: "create_project"; name: string }
+  | { kind: "rename_project"; projectId: string; name: string }
+  | { kind: "duplicate_project"; projectId: string; name?: string }
+  | { kind: "delete_project"; projectId: string }
   | { kind: "open_project"; projectId: string }
   | { kind: "get_document"; projectId: string }
   | { kind: "apply_ops"; projectId: string; ops: SceneOp[] }
@@ -267,6 +270,8 @@ export type SceneOp =
     }
   | { op: "update_node"; nodeId: string; patch: Record<string, unknown> }
   | { op: "delete_node"; nodeId: string }
+  | { op: "move_node"; nodeId: string; parentId?: string | null; index?: number }
+  | { op: "move_page"; pageId: string; index: number }
   | { op: "add_page"; page: Page; setActive?: boolean }
   | { op: "update_page"; pageId: string; patch: Partial<Page> }
   | { op: "delete_page"; pageId: string }
