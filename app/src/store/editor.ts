@@ -35,7 +35,13 @@ interface EditorState {
   pan: Viewport;
   editingTextId: string | null;
   saveState: SaveState;
+  /** Letzte Speicher-Fehlermeldung (#32) – wird in der Toolbar mit Zeitpunkt + Retry gezeigt. */
+  saveError: string | null;
+  /** Zeitpunkt des letzten erfolgreichen Speicherns (ISO) oder null. */
+  lastSavedAt: string | null;
   liveConnected: boolean;
+  /** Geplantes Reconnect-Delay in ms (0 = verbunden/kein Versuch geplant, #55). */
+  liveRetryInMs: number;
   /** Node, auf den nach dem Laden zentriert werden soll (?frame=<id>). */
   focusNodeId: string | null;
   /** Größe des Canvas-Viewports in CSS-Pixeln (für Einfüge-Positionen). */
@@ -60,6 +66,7 @@ interface EditorState {
   refreshProjects: () => Promise<void>;
   switchProject: (id: string) => Promise<void>;
   createProject: (name: string) => Promise<void>;
+  importProject: (doc: OpenFrameDocument) => Promise<OpenFrameDocument>;
   renameProject: (name: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
@@ -69,7 +76,7 @@ interface EditorState {
   setTool: (tool: Tool) => void;
   setViewport: (zoom: number, pan: Viewport) => void;
   setEditingText: (id: string | null) => void;
-  setLiveConnected: (connected: boolean) => void;
+  setLiveConnected: (connected: boolean, retryInMs?: number) => void;
   setActivePage: (pageId: string) => void;
   setFocusNode: (id: string | null) => void;
   setViewportSize: (size: { width: number; height: number }) => void;
@@ -348,7 +355,10 @@ export const useEditor = create<EditorState>((set, get) => ({
   pan: { x: 80, y: 80 },
   editingTextId: null,
   saveState: "idle",
+  saveError: null,
+  lastSavedAt: null,
   liveConnected: false,
+  liveRetryInMs: 0,
   focusNodeId: null,
   viewportSize: { width: 0, height: 0 },
   clipboard: [],
@@ -480,6 +490,14 @@ export const useEditor = create<EditorState>((set, get) => ({
     const doc = await api.createProject(name);
     get().openProject(doc);
     await get().refreshProjects();
+  },
+
+  importProject: async (doc) => {
+    await get().saveNow();
+    const imported = await api.importProject(doc);
+    get().openProject(imported);
+    await get().refreshProjects();
+    return imported;
   },
 
   renameProject: async (name) => {
@@ -730,7 +748,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   focusExport: () => set((state) => ({ focusExportTick: state.focusExportTick + 1 })),
 
   setEditingText: (id) => set({ editingTextId: id }),
-  setLiveConnected: (connected) => set({ liveConnected: connected }),
+  setLiveConnected: (connected, retryInMs = 0) =>
+    set({ liveConnected: connected, liveRetryInMs: connected ? 0 : retryInMs }),
 
   setActivePage: (pageId) => {
     const doc = get().doc;
@@ -891,11 +910,14 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ saveState: "saving" });
     try {
       await api.saveProject(projectId, doc);
-      if (get().doc === doc) set({ saveState: "saved" });
+      if (get().doc === doc) set({ saveState: "saved", saveError: null, lastSavedAt: new Date().toISOString() });
       else scheduleSave(get);
     } catch (error) {
       console.error("[openframe] Speichern fehlgeschlagen", error);
-      set({ saveState: "error" });
+      set({
+        saveState: "error",
+        saveError: error instanceof Error ? error.message : "Unbekannter Speicherfehler – läuft der OpenFrame-Server?",
+      });
     }
   },
 }));

@@ -192,7 +192,11 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
     }
 
     case "delete_node": {
-      for (const page of next.pages) removeFrom(page.children, op.nodeId);
+      let removed: SceneNode | null = null;
+      for (const page of next.pages) {
+        removed = removeFrom(page.children, op.nodeId) ?? removed;
+      }
+      if (!removed) throw new Error(`Node ${op.nodeId} nicht gefunden`);
       break;
     }
 

@@ -60,6 +60,7 @@ export function useLiveBridge(projectId: string | null): void {
     let disposed = false;
     let socket: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
 
     const connect = () => {
       if (disposed) return;
@@ -69,10 +70,18 @@ export function useLiveBridge(projectId: string | null): void {
       const ws = new WebSocket(`${base.replace(/\/$/, "")}/ws?role=editor&projectId=${encodeURIComponent(projectId)}`);
       socket = ws;
 
-      ws.onopen = () => useEditor.getState().setLiveConnected(true);
+      ws.onopen = () => {
+        attempt = 0;
+        useEditor.getState().setLiveConnected(true);
+      };
       ws.onclose = () => {
-        useEditor.getState().setLiveConnected(false);
-        if (!disposed) retry = setTimeout(connect, 2000);
+        if (disposed) return;
+        // Exponentielles Backoff mit Jitter (#55): 2 s → 4 s → … → max. 30 s,
+        // statt starrer 2-s-Schleife gegen einen dauerhaft toten Server.
+        const delay = Math.min(30_000, 2000 * 2 ** attempt) + Math.floor(Math.random() * 500);
+        attempt += 1;
+        useEditor.getState().setLiveConnected(false, delay);
+        retry = setTimeout(connect, delay);
       };
       ws.onerror = () => ws.close();
       ws.onmessage = async (event: MessageEvent<string>) => {
