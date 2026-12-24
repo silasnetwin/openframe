@@ -1,0 +1,73 @@
+name: Release (Desktop-App)
+
+# Tag pushen (z.B. v0.2.0) oder manuell über "Run workflow" erstellen.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag (z.B. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (Root + Desktop)
+        run: |
+          npm ci
+          npm --prefix desktop ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Frontend bauen
+        run: npm run build
+
+      - name: Server/MCP für Desktop bündeln
+        run: npm run desktop:bundle
+
+      - name: Desktop-App bauen (Installer + Portable)
+        run: npm --prefix desktop run dist
+
+      - name: Release erstellen / Artefakte hochladen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: OpenFrame ${{ inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## OpenFrame ${{ inputs.tag || github.ref_name }} – Desktop-App
+
+            **Download für Windows:**
+            - `OpenFrame-Setup-*.exe` – Installer (empfohlen, erstellt Desktop-/Startmenü-Verknüpfung)
+            - `OpenFrame-Portable-*.exe` – portable Version ohne Installation
+
+            Die App startet den lokalen Server automatisch – kein Node/npm nötig.
+            Projekte liegen unter `%APPDATA%\OpenFrame\projects`.
+
+            ### Agent verbinden
+            Oben rechts im Editor auf **„Connect Agent“** klicken → Prompt kopieren → in deinen
+            KI-Agenten (OpenCode, Claude, Codex, …) einfügen. Der Agent registriert den
+            OpenFrame-MCP-Server selbst und meldet sich mit `list_projects` zurück.
+
+            Details siehe README („Desktop App“ + „MCP Integration“).
+          files: |
+            desktop/release/OpenFrame-Setup-*.exe
+            desktop/release/OpenFrame-Portable-*.exe
+            desktop/release/*.blockmap

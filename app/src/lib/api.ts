@@ -1,5 +1,27 @@
 import type { OpenFrameDocument, ProjectSummary } from "@openframe/shared";
 
+/** Antwort von GET /api/agent-connect – alles für „Connect to your agent“. */
+export interface AgentConnectInfo {
+  mode: "source" | "desktop";
+  installDir: string;
+  serverUrl: string;
+  uiUrl: string;
+  mcpEntry: string;
+  mcpCwd: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  agentsConnected: number;
+  editorsConnected: number;
+  prompt: string;
+  snippets: {
+    opencode: string;
+    opencodeCli: string;
+    claudeDesktop: string;
+    generic: string;
+  };
+}
+
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "";
 const JSON_HEADERS = { "content-type": "application/json" };
 
@@ -58,6 +80,8 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ filename, data }),
     }),
+
+  getAgentConnect: (): Promise<AgentConnectInfo> => request("/api/agent-connect"),
 
   saveExport: (filename: string, data: string): Promise<{ file: string; bytes: number }> =>
     request("/api/exports", {

@@ -88,6 +88,13 @@ function ensureBackend(): Promise<void> {
     const serverUp = await probe(healthUrl);
     const uiUp = await probe(UI_URL);
 
+    // Desktop-App: kein npm-Autostart – die App selbst muss laufen.
+    if (process.env.OPENFRAME_DESKTOP === "1" && !serverUp) {
+      throw new Error(
+        `OpenFrame-Server läuft nicht unter ${SERVER_URL}. Bitte die OpenFrame-Desktop-App öffnen (sie startet den Server automatisch) und es erneut versuchen.`,
+      );
+    }
+
     if (!serverUp) startDetached("dev:server", "OpenFrame-Server");
     if (!uiUp) startDetached("dev:app", "OpenFrame-UI");
 
@@ -393,7 +400,7 @@ function normalizePatch(patch: Record<string, unknown>): Record<string, unknown>
 /* ------------------------------------------------------------------ */
 
 const server = new McpServer(
-  { name: "openframe", version: "0.1.0" },
+  { name: "openframe", version: "0.2.0" },
   {
     instructions:
       "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node (oder add_image für Bilder) für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
@@ -782,7 +789,9 @@ server.registerTool(
         45_000,
       )) as { svg?: string; png?: string; width: number; height: number; name?: string };
 
-      const exportsDir = path.resolve(import.meta.dirname, "../../exports");
+      const exportsDir = process.env.OPENFRAME_EXPORTS_DIR
+        ? path.resolve(process.env.OPENFRAME_EXPORTS_DIR)
+        : path.resolve(import.meta.dirname, "../../exports");
       await fs.mkdir(exportsDir, { recursive: true });
       const safeName = `${(result.name ?? "frame")
         .toLowerCase()

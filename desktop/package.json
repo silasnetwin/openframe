@@ -1,0 +1,23 @@
+{
+  "name": "@openframe/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "OpenFrame Desktop-App (Electron) – startet den lokalen Server automatisch",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron main.cjs",
+    "bundle": "node build-server.mjs",
+    "dist": "electron-builder --win --publish never",
+    "dist:portable": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "^41.2.0",
+    "electron-builder": "^26.8.0",
+    "esbuild": "^0.28.2"
+  },
+  "allowScripts": {
+    "electron@41.10.7": true,
+    "esbuild@0.28.2": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

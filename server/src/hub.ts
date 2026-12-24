@@ -36,6 +36,18 @@ export class Hub {
 
   constructor(private log: (message: string) => void = () => {}) {}
 
+  /** Wie viele Editoren/Agenten aktuell verbunden sind (für „Connect Agent“-UI). */
+  stats(): { agentsConnected: number; editorsConnected: number } {
+    let agentsConnected = 0;
+    let editorsConnected = 0;
+    for (const client of this.clients.values()) {
+      if (client.socket.readyState !== OPEN) continue;
+      if (client.role === "agent") agentsConnected++;
+      else editorsConnected++;
+    }
+    return { agentsConnected, editorsConnected };
+  }
+
   attach(socket: WebSocket, role: Client["role"], projectId?: string): void {
     const client: Client = { socket, role, projectId: projectId ?? null };
     this.clients.set(socket, client);

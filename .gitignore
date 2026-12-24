@@ -15,6 +15,10 @@ Thumbs.db
 .env
 .env.local
 
+# Desktop-App build outputs (Electron)
+desktop/dist-server/
+desktop/release/
+
 # Local design data and exports (folders keep their .gitkeep)
 projects/*
 !projects/.gitkeep

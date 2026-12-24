@@ -87,9 +87,41 @@ npm run build
 npm start        # http://127.0.0.1:4321
 ```
 
+## Desktop App (Windows)
+
+No Node.js needed. Download from the [latest GitHub Release](https://github.com/silasnetwin/openframe/releases):
+
+- **`OpenFrame-Setup-<version>.exe`** – installer (creates desktop/start-menu shortcuts), or
+- **`OpenFrame-Portable-<version>.exe`** – portable, no installation.
+
+The desktop app starts the local server automatically and opens the editor in its own window.
+Projects and exports live in `%APPDATA%\OpenFrame\projects` / `%APPDATA%\OpenFrame\exports`.
+
+Build it yourself:
+
+```bash
+npm install
+npm --prefix desktop install   # Electron + electron-builder (once)
+npm run desktop:dev            # build, bundle server, open desktop window
+npm run desktop:dist           # builds Setup + Portable .exe into desktop/release/
+```
+
+### Connect your agent (one prompt)
+
+Top-right in the editor, click **“Connect Agent”** → **Copy Prompt** → paste it into your AI agent
+(OpenCode, Claude, Codex, …). The prompt registers the OpenFrame MCP server with your real local
+paths, verifies the connection via `list_projects`, and reports back. A green dot on the button
+means an agent is connected; the panel also offers copyable OpenCode / Claude Desktop / generic
+MCP config snippets.
+
+> Note: without code signing, Windows SmartScreen may warn on first launch
+> (“More info” → “Run anyway”).
+
 ## MCP Integration
 
 The MCP server speaks **stdio** with your AI client and connects to the running OpenFrame server over WebSocket. Start the app first (`npm run dev`), then register the server.
+
+**Easiest way:** click **“Connect Agent”** (top-right in the editor) and copy the prompt – it contains the correct absolute paths and config blocks for your machine (works for the desktop app and for a source checkout). The manual snippets below are the same content, generated for this repo.
 
 ### OpenCode
 
@@ -218,6 +250,8 @@ OpenFrame/
 | `npm start` | Server incl. built frontend |
 | `npm run mcp` | Run the MCP server manually |
 | `npm run smoke:mcp` | End-to-end MCP smoke test |
+| `npm run desktop:dev` | Desktop app (Electron) in a window |
+| `npm run desktop:dist` | Build Windows Setup + Portable `.exe` |
 | `npm run typecheck` | Type-check all workspaces |
 
 ## Known Limitations & Roadmap

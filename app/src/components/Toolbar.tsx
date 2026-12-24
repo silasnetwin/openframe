@@ -22,6 +22,7 @@ import {
 import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
 import { insertImageFiles } from "../lib/imageInsert";
+import { AgentConnectButton } from "./AgentConnect";
 
 /* ------------------------------------------------------------------ */
 /* Logo                                                                */
@@ -455,6 +456,7 @@ export function Toolbar() {
         </button>
         <div className="mx-1 h-5 w-px bg-line" />
         <ExportButtons />
+        <AgentConnectButton />
       </div>
     </header>
   );

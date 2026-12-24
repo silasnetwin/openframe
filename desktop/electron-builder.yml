@@ -1,0 +1,42 @@
+appId: com.github.silasnetwin.openframe
+productName: OpenFrame
+copyright: Copyright © 2026 OpenFrame contributors
+
+directories:
+  output: release
+  buildResources: build
+
+# Nur die Electron-Hauptdatei landet in der App selbst.
+files:
+  - main.cjs
+  - package.json
+
+# Server-Bundle + gebautes Frontend als Ressourcen (per OPENFRAME_*-Env verdrahtet).
+extraResources:
+  - from: dist-server
+    to: server-bundle
+    filter:
+      - "**/*.mjs"
+  - from: ../app/dist
+    to: app-dist
+  - from: ../app/public/logo.png
+    to: icon.png
+
+win:
+  icon: ../app/public/logo.png
+  target:
+    - nsis
+    - portable
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenFrame
+  artifactName: OpenFrame-Setup-${version}.${ext}
+
+portable:
+  artifactName: OpenFrame-Portable-${version}.${ext}
+
+publish: null

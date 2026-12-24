@@ -1,6 +1,6 @@
 {
   "name": "openframe",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Lokales Open-Source Design- und Prototyping-Tool mit MCP-Server für KI-Agenten",
@@ -17,7 +17,10 @@
     "mcp": "npm run mcp -w @openframe/server",
     "smoke:mcp": "npm run smoke:mcp -w @openframe/server",
     "typecheck": "npm run typecheck -w @openframe/shared && npm run typecheck -w @openframe/server && npm run typecheck -w @openframe/app",
-    "build": "npm run build -w @openframe/app"
+    "build": "npm run build -w @openframe/app",
+    "desktop:bundle": "npm --prefix desktop run bundle",
+    "desktop:dev": "npm run build && npm run desktop:bundle && npm --prefix desktop start",
+    "desktop:dist": "npm run build && npm run desktop:bundle && npm --prefix desktop run dist"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

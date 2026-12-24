@@ -6,6 +6,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { OpenFrameDocument } from "@openframe/shared";
 import { Hub } from "./hub.js";
+import { buildAgentConnect } from "./agentConnect.js";
 import {
   assertDocument,
   createProject,
@@ -44,7 +45,10 @@ await app.register(websocket);
 
 const hub = new Hub((message) => app.log.info(message));
 
-app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.1.0" }));
+app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.2.0" }));
+
+/** Alle Pfade/Snippets/Prompt für „Connect to your agent“ (oben rechts im Editor). */
+app.get("/api/agent-connect", async () => buildAgentConnect(hub.stats()));
 
 app.get("/api/projects", async () => ({ projects: await listProjects() }));
 
@@ -113,7 +117,10 @@ app.get("/ws", { websocket: true }, (socket, request) => {
 });
 
 // Gebautes Frontend unter derselben URL ausliefern (npm run build).
-const appDist = path.resolve(import.meta.dirname, "../../app/dist");
+// In der Desktop-App zeigt OPENFRAME_APP_DIST auf das mitgelieferte Build.
+const appDist = process.env.OPENFRAME_APP_DIST
+  ? path.resolve(process.env.OPENFRAME_APP_DIST)
+  : path.resolve(import.meta.dirname, "../../app/dist");
 try {
   await fs.access(path.join(appDist, "index.html"));
   await app.register(fastifyStatic, { root: appDist, prefix: "/" });
