@@ -14,6 +14,7 @@ import path from "node:path";
 import { promises as fs } from "node:fs";
 import { spawn } from "node:child_process";
 import {
+  assertPatchKeys,
   contrastingTextColor,
   createFrame,
   createPage,
@@ -398,6 +399,7 @@ async function run(fn: () => Promise<unknown>) {
 }
 
 function normalizePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  assertPatchKeys(patch);
   const next: Record<string, unknown> = { ...patch };
   if (Array.isArray(next.fills)) next.fills = next.fills.map((p) => normalizePaint(p));
   if (Array.isArray(next.strokes)) next.strokes = next.strokes.map((s) => normalizeStroke(s));
@@ -681,11 +683,21 @@ server.registerTool(
         if (!args.name) filename = path.basename(resolved);
       }
 
-      const response = await fetch(`${SERVER_URL}/api/assets`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ filename, data: buffer.toString("base64") }),
-      });
+      const uploadController = new AbortController();
+      const uploadTimer = setTimeout(() => uploadController.abort(), 10_000);
+      let response: Response;
+      try {
+        response = await fetch(`${SERVER_URL}/api/assets`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ filename, data: buffer.toString("base64") }),
+          signal: uploadController.signal,
+        });
+      } catch (error) {
+        throw new Error(`Asset-Upload fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        clearTimeout(uploadTimer);
+      }
       if (!response.ok) {
         throw new Error(`Asset-Upload fehlgeschlagen (${response.status}): ${await response.text()}`);
       }
@@ -810,12 +822,17 @@ server.registerTool(
         ? path.resolve(process.env.OPENFRAME_EXPORTS_DIR)
         : path.resolve(import.meta.dirname, "../../exports");
       await fs.mkdir(exportsDir, { recursive: true });
-      const safeName = `${(result.name ?? "frame")
-        .toLowerCase()
-        .normalize("NFKD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "frame"}-${args.frameId.slice(-5)}`;
+      const sanitizeFilePart = (value: string) =>
+        value
+          .toLowerCase()
+          .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 24);
+      const base = sanitizeFilePart(result.name ?? "frame") || "frame";
+      const frameIdPart = sanitizeFilePart(args.frameId) || "frame";
+      const safeName = `${base}-${frameIdPart}`;
 
       if (format === "svg") {
         if (!result.svg) throw new Error("Kein SVG vom Renderer erhalten.");
