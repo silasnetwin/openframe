@@ -11,7 +11,7 @@
     "dist:portable": "electron-builder --win portable --publish never"
   },
   "devDependencies": {
-    "electron": "^41.2.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.8.0",
     "esbuild": "^0.28.2"
   },
