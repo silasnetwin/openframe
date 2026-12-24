@@ -1,5 +1,35 @@
 import type { OpenFrameDocument, Page, SceneNode, SceneOp } from "./types";
 
+/** Erlaubte Patch-Schlüssel für `update_node` (Node-Properties; keine Struktur-Keys wie id/type/children). */
+const NODE_PATCH_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "x",
+  "y",
+  "width",
+  "height",
+  "rotation",
+  "opacity",
+  "visible",
+  "locked",
+  "fills",
+  "strokes",
+  "cornerRadius",
+  "effects",
+  "text",
+  "svg",
+  "image",
+  "clipsContent",
+  "autoLayout",
+]);
+
+export function assertPatchKeys(patch: Record<string, unknown>): void {
+  for (const key of Object.keys(patch)) {
+    if (!NODE_PATCH_KEYS.has(key)) {
+      throw new Error(`Patch-Schlüssel nicht erlaubt: ${key}`);
+    }
+  }
+}
+
 /** Rekursiv alle Nodes einer Seite durchlaufen. */
 export function walkNodes(nodes: SceneNode[], visit: (node: SceneNode, parent: SceneNode | null) => void): void {
   const recurse = (list: SceneNode[], parent: SceneNode | null) => {
@@ -105,6 +135,9 @@ function removeFrom(nodes: SceneNode[], id: string): SceneNode | null {
 }
 
 function insertInto(doc: OpenFrameDocument, node: SceneNode, parentId: string | null | undefined, pageId?: string, index?: number): void {
+  if (pageId && !doc.pages.some((p) => p.id === pageId)) {
+    throw new Error(`Seite ${pageId} nicht gefunden`);
+  }
   const page = pageId ? doc.pages.find((p) => p.id === pageId) ?? getActivePage(doc) : getActivePage(doc);
   if (parentId) {
     const parent = findNode(page.children, parentId);
@@ -127,6 +160,7 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
       break;
 
     case "update_node": {
+      assertPatchKeys(op.patch);
       const page = findPageContaining(next, op.nodeId);
       if (!page) throw new Error(`Node ${op.nodeId} nicht gefunden`);
       const node = findNode(page.children, op.nodeId)!;
@@ -152,11 +186,13 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
 
     case "update_page": {
       const page = next.pages.find((p) => p.id === op.pageId);
-      if (page) Object.assign(page, deepMerge(page, op.patch));
+      if (!page) throw new Error(`Seite ${op.pageId} nicht gefunden`);
+      Object.assign(page, deepMerge(page, op.patch));
       break;
     }
 
     case "delete_page": {
+      if (!next.pages.some((p) => p.id === op.pageId)) throw new Error(`Seite ${op.pageId} nicht gefunden`);
       if (next.pages.length <= 1) throw new Error("Die letzte Seite kann nicht gelöscht werden");
       next.pages = next.pages.filter((p) => p.id !== op.pageId);
       if (next.activePageId === op.pageId) next.activePageId = next.pages[0]!.id;
@@ -164,9 +200,13 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
     }
 
     case "set_active_page": {
-      if (next.pages.some((p) => p.id === op.pageId)) next.activePageId = op.pageId;
+      if (!next.pages.some((p) => p.id === op.pageId)) throw new Error(`Seite ${op.pageId} nicht gefunden`);
+      next.activePageId = op.pageId;
       break;
     }
+
+    default:
+      throw new Error(`Unbekannte Operation: ${String((op as { op?: unknown }).op)}`);
   }
 
   next.updatedAt = new Date().toISOString();
