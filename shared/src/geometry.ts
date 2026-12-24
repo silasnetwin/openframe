@@ -180,6 +180,13 @@ export function nodeExportBounds(node: SceneNode, opts: IntersectOptions = {}): 
       maxX = Math.max(maxX, w + effect.x + spread);
       minY = Math.min(minY, effect.y - spread);
       maxY = Math.max(maxY, h + effect.y + spread);
+    } else if (effect.type === "inner-shadow") {
+      // Inner Shadow liegt innerhalb der Node-Form, aber mit Blur-Ausdehnung.
+      const spread = (Math.max(0, effect.blur) / 2) * 3;
+      minX = Math.min(minX, effect.x - spread);
+      maxX = Math.max(maxX, w + effect.x + spread);
+      minY = Math.min(minY, effect.y - spread);
+      maxY = Math.max(maxY, h + effect.y + spread);
     } else if (effect.type === "layer-blur") {
       const spread = (Math.max(0, effect.blur) / 2) * 3;
       minX -= spread;
@@ -189,15 +196,20 @@ export function nodeExportBounds(node: SceneNode, opts: IntersectOptions = {}): 
     }
   }
 
-  let bounds: Bounds = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  let bounds: Bounds;
 
   if (node.rotation) {
+    // Node-Box [0..w]x[0..h] sowie Effekt-Zonen rotieren um die Node-Mitte (w/2, h/2).
     const rad = (node.rotation * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const cx = w / 2;
     const cy = h / 2;
-    const corners: Array<[number, number]> = [
+    const points: Array<[number, number]> = [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
       [minX, minY],
       [maxX, minY],
       [maxX, maxY],
@@ -207,7 +219,7 @@ export function nodeExportBounds(node: SceneNode, opts: IntersectOptions = {}): 
     let ryMin = Infinity;
     let rxMax = -Infinity;
     let ryMax = -Infinity;
-    for (const [x, y] of corners) {
+    for (const [x, y] of points) {
       const dx = x - cx;
       const dy = y - cy;
       const px = cx + dx * cos - dy * sin;
@@ -218,6 +230,8 @@ export function nodeExportBounds(node: SceneNode, opts: IntersectOptions = {}): 
       ryMax = Math.max(ryMax, py);
     }
     bounds = { x: rxMin, y: ryMin, width: rxMax - rxMin, height: ryMax - ryMin };
+  } else {
+    bounds = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   }
 
   return expandBounds(bounds, pad);
