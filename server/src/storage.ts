@@ -66,17 +66,26 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 export async function readProject(id: string): Promise<OpenFrameDocument> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(projectPath(id), "utf8");
-    const doc = JSON.parse(raw) as OpenFrameDocument;
-    assertDocument(doc);
-    return doc;
+    raw = await fs.readFile(projectPath(id), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw Object.assign(new Error(`Projekt ${id} nicht gefunden`), { statusCode: 404 });
     }
     throw error;
   }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(raw);
+  } catch (error) {
+    throw Object.assign(
+      new Error(`Projekt ${id} enthält ungültiges JSON: ${error instanceof Error ? error.message : String(error)}`),
+      { statusCode: 400 },
+    );
+  }
+  assertDocument(doc);
+  return doc;
 }
 
 export async function writeProject(id: string, doc: OpenFrameDocument): Promise<OpenFrameDocument> {
