@@ -338,7 +338,29 @@ function wrapText(
       continue;
     }
     let line = "";
+    const breakLongWord = (word: string): string[] => {
+      const chunks: string[] = [];
+      let rest = word;
+      while (rest.length > 1 && measure(rest) > maxWidth) {
+        let cut = 1;
+        for (let i = 2; i <= rest.length; i++) {
+          if (measure(rest.slice(0, i)) <= maxWidth) cut = i;
+          else break;
+        }
+        chunks.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      if (rest) chunks.push(rest);
+      return chunks;
+    };
     for (const word of paragraph.split(" ")) {
+      if (word && measure(word) > maxWidth) {
+        if (line) result.push(line);
+        const chunks = breakLongWord(word);
+        result.push(...chunks.slice(0, -1));
+        line = chunks[chunks.length - 1] ?? "";
+        continue;
+      }
       const candidate = line ? `${line} ${word}` : word;
       if (line && measure(candidate) > maxWidth) {
         result.push(line);
