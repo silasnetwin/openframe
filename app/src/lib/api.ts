@@ -81,6 +81,9 @@ export const api = {
       body: JSON.stringify({ name }),
     }),
 
+  importProject: (doc: OpenFrameDocument): Promise<OpenFrameDocument> =>
+    request("/api/projects/import", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(doc) }),
+
   deleteProject: (id: string): Promise<{ ok: boolean }> =>
     request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
