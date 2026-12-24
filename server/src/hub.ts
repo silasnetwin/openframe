@@ -34,10 +34,13 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  /** Socket, für den der Request ursprünglich gesendet wurde (bei Forward-Requests). */
+  client?: WebSocket;
 }
 
 const OPEN = 1;
-const WS_TIMEOUT = Number(process.env.OPENFRAME_WS_TIMEOUT ?? 20_000);
+const parsedTimeout = Number(process.env.OPENFRAME_WS_TIMEOUT ?? 20_000);
+const WS_TIMEOUT = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.min(Math.max(parsedTimeout, 1_000), 60_000) : 20_000;
 
 /**
  * Vermittelt Requests von MCP-Agenten an das offene Frontend.
@@ -47,6 +50,8 @@ const WS_TIMEOUT = Number(process.env.OPENFRAME_WS_TIMEOUT ?? 20_000);
 export class Hub {
   private clients = new Map<WebSocket, Client>();
   private pending = new Map<string, Pending>();
+  /** Laufende headless Read-Modify-Write-Sequenzen pro Projekt (serialisiert, verhindert Lost Updates). */
+  private projectQueues = new Map<string, Promise<any>>();
   private seq = 0;
 
   constructor(private log: (message: string) => void = () => {}) {}
@@ -180,6 +185,16 @@ export class Hub {
       const timeout = request.kind === "export_frame" ? Math.max(WS_TIMEOUT, 30_000) : WS_TIMEOUT;
       return this.forward(editor, request, timeout);
     }
+    // headless: apply_ops pro Projekt serialisieren, damit parallele Agent-Requests
+    // nicht verloren gehen (Lost Updates verhindern).
+    if (request.kind === "apply_ops") {
+      return this.enqueueProjectTask(request.projectId, async () => {
+        const doc = await readProject(request.projectId);
+        const next = applyOps(doc, request.ops);
+        await writeProject(request.projectId, next);
+        return { document: next };
+      });
+    }
     return this.headless(request);
   }
 
@@ -193,6 +208,15 @@ export class Hub {
       this.pending.set(id, { resolve, reject, timer });
       this.send(client.socket, { type: "request", id, request });
     });
+  }
+
+  private enqueueProjectTask(projectId: string, task: () => Promise<any>): Promise<any> {
+    const existing = this.projectQueues.get(projectId);
+    if (existing) return existing;
+    const p = task();
+    this.projectQueues.set(projectId, p);
+    p.finally(() => this.projectQueues.delete(projectId));
+    return p;
   }
 
   private async headless(request: AgentRequest): Promise<unknown> {

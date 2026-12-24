@@ -140,6 +140,11 @@ export function nodeFromInput(input: NodeInput): SceneNode {
   const rawType = input.type ?? "rectangle";
   const type: SceneNode["type"] = rawType === "card" ? "rectangle" : rawType;
 
+  // Text ist nur für type="text" erlaubt; bei anderen Typen wird es abgelehnt.
+  if (input.text !== undefined && type !== "text") {
+    throw new Error(`Field "text" is not allowed for node type "${type}"`);
+  }
+
   const overrides: Partial<SceneNode> = {};
   if (input.name) overrides.name = input.name;
   if (input.x !== undefined) overrides.x = num(input.x, 0);
