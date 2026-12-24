@@ -269,16 +269,16 @@ function buildFilter(effects: Effect[], ctx: RenderCtx): string | null {
     } else if (effect.type === "inner-shadow") {
       const offset = `io${index}`;
       const blur = `ib${index}`;
-      const inverted = `ii${index}`;
+      const inner = `ii${index}`;
       const color = `ic${index}`;
       const shadow = `is${index}`;
       const merged = `im${index}`;
       prims.push(
-        `<feOffset in="SourceAlpha" dx="${num(effect.x)}" dy="${num(effect.y)}" result="${offset}"/>`,
+        `<feOffset in="${prev}" dx="${num(effect.x)}" dy="${num(effect.y)}" result="${offset}"/>`,
         `<feGaussianBlur in="${offset}" stdDeviation="${num(Math.max(0, effect.blur) / 2)}" result="${blur}"/>`,
-        `<feComposite in="${blur}" in2="SourceAlpha" operator="out" result="${inverted}"/>`,
+        `<feComposite in="${blur}" in2="${prev}" operator="in" result="${inner}"/>`,
         `<feFlood flood-color="${escapeXml(effect.color)}" result="${color}"/>`,
-        `<feComposite in="${color}" in2="${inverted}" operator="in" result="${shadow}"/>`,
+        `<feComposite in="${color}" in2="${inner}" operator="in" result="${shadow}"/>`,
         `<feMerge result="${merged}"><feMergeNode in="${shadow}"/><feMergeNode in="${prev}"/></feMerge>`,
       );
       prev = merged;
