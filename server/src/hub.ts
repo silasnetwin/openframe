@@ -31,10 +31,13 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  /** Socket, für den der Request ursprünglich gesendet wurde (bei Forward-Requests). */
+  client?: WebSocket;
 }
 
 const OPEN = 1;
-const WS_TIMEOUT = Number(process.env.OPENFRAME_WS_TIMEOUT ?? 20_000);
+const parsedTimeout = Number(process.env.OPENFRAME_WS_TIMEOUT ?? 20_000);
+const WS_TIMEOUT = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.min(Math.max(parsedTimeout, 1_000), 60_000) : 20_000;
 
 /**
  * Vermittelt Requests von MCP-Agenten an das offene Frontend.
@@ -90,12 +93,21 @@ export class Hub {
     socket.on("message", (data: RawData) => {
       void this.handleMessage(client, data);
     });
-    socket.on("close", () => {
+    const detachSocket = () => {
       this.clients.delete(socket);
+      for (const [id, pending] of this.pending) {
+        if (pending.client !== socket) continue;
+        clearTimeout(pending.timer);
+        pending.reject(new Error("Verbindung zum OpenFrame-Frontend verloren."));
+        this.pending.delete(id);
+      }
+    };
+    socket.on("close", () => {
+      detachSocket();
       this.log(`${role === "editor" ? "Frontend" : "Agent"} getrennt`);
     });
     socket.on("error", () => {
-      this.clients.delete(socket);
+      detachSocket();
     });
 
     this.send(socket, { type: "hello", role, projectId: client.projectId });
@@ -174,7 +186,7 @@ export class Hub {
         this.pending.delete(id);
         reject(new Error("Zeitüberschreitung: Das OpenFrame-Frontend hat nicht geantwortet."));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, client: client.socket });
       this.send(client.socket, { type: "request", id, request });
     });
   }
