@@ -3,6 +3,7 @@ import { useEditor } from "./store/editor";
 import { useKeyboardShortcuts } from "./hooks/useKeyboard";
 import { useLiveBridge } from "./hooks/useLiveBridge";
 import { Toolbar } from "./components/Toolbar";
+import { TitleBar } from "./components/TitleBar";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { Canvas } from "./components/Canvas";
 import { Inspector } from "./components/Inspector";
@@ -94,10 +95,17 @@ export default function App() {
     };
   }, []);
 
-  if (!booted || !doc) return <BootScreen error={bootError} onRetry={retryBootstrap} />;
+  if (!booted || !doc)
+    return (
+      <div className="flex h-full flex-col">
+        <TitleBar />
+        <BootScreen error={bootError} onRetry={retryBootstrap} />
+      </div>
+    );
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-canvas text-text">
+      <TitleBar />
       <Toolbar />
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />

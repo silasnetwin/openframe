@@ -9,6 +9,7 @@ directories:
 # Nur die Electron-Hauptdatei landet in der App selbst.
 files:
   - main.cjs
+  - preload.cjs
   - package.json
 
 # Server-Bundle + gebautes Frontend als Ressourcen (per OPENFRAME_*-Env verdrahtet).

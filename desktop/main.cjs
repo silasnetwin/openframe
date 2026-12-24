@@ -6,7 +6,7 @@
  * Projekte/Exporte liegen in `userData` (z.B. %APPDATA%\OpenFrame),
  * im Dev-Modus weiter im Repo unter ./projects.
  */
-const { app, BrowserWindow, dialog, shell, Menu } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -99,6 +99,19 @@ async function ensureServer() {
   return waitForHealth();
 }
 
+function registerWindowIpc() {
+  const win = () => BrowserWindow.getFocusedWindow() ?? mainWindow;
+  ipcMain.on("window:minimize", () => win()?.minimize());
+  ipcMain.on("window:toggle-maximize", () => {
+    const w = win();
+    if (!w) return;
+    if (w.isMaximized()) w.unmaximize();
+    else w.maximize();
+  });
+  ipcMain.on("window:close", () => win()?.close());
+  ipcMain.handle("window:is-maximized", () => Boolean(win()?.isMaximized()));
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -110,12 +123,22 @@ function createWindow() {
     title: "OpenFrame",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
+    // Custom-Titelleiste in der App statt nativen Windows-Rahmen.
+    frame: false,
+    titleBarStyle: "hidden",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.cjs"),
     },
   });
+  const notifyMax = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("window:maximized-changed", mainWindow.isMaximized());
+  };
+  mainWindow.on("maximize", notifyMax);
+  mainWindow.on("unmaximize", notifyMax);
   Menu.setApplicationMenu(null);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith(SERVER_URL)) shell.openExternal(url);
@@ -137,6 +160,7 @@ if (!gotLock) {
   });
 
   void app.whenReady().then(async () => {
+    registerWindowIpc();
     const ok = await ensureServer();
     if (!ok) {
       dialog.showErrorBox(

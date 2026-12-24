@@ -81,6 +81,14 @@ input[type="color"] {
   user-select: none;
 }
 
+/* Custom-Titelleiste (Electron): Fenster per Leiste ziehen, Buttons ausnehmen */
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
 .fade-in {
   animation: fade-in 120ms ease-out;
 }
