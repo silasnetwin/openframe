@@ -51,6 +51,12 @@ describe("ops", () => {
     expect(countNodes(getActivePage(next).children)).toBe(0);
   });
 
+  it("throws a readable error when deleting or updating an unknown node (#57)", () => {
+    const doc = createDocument("T");
+    expect(() => applyOp(doc, { op: "delete_node", nodeId: "gibt-es-nicht" })).toThrow(/nicht gefunden/);
+    expect(() => applyOp(doc, { op: "update_node", nodeId: "gibt-es-nicht", patch: { x: 1 } })).toThrow(/nicht gefunden/);
+  });
+
   it("reflows auto-layout children when a child is added or resized (#12)", () => {
     const doc = createDocument("T");
     const frame = createNode("frame", {

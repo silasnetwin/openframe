@@ -14,6 +14,7 @@ import {
   createProject,
   deleteProject,
   duplicateProject,
+  importProject,
   listProjects,
   readAsset,
   readProject,
@@ -83,6 +84,11 @@ app.patch<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
   const body = (request.body ?? {}) as { name?: string };
   const saved = await renameProject(request.params.id, body.name ?? "");
   return { ok: true, project: summarizeProject(saved) };
+});
+
+app.post("/api/projects/import", async (request) => {
+  const doc = (request.body ?? {}) as OpenFrameDocument;
+  return importProject(doc);
 });
 
 app.post<{ Params: { id: string } }>("/api/projects/:id/duplicate", async (request) => {

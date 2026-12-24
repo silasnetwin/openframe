@@ -96,17 +96,29 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 export async function readProject(id: string): Promise<OpenFrameDocument> {
+  const target = projectPath(id);
+  let raw: string;
   try {
-    const raw = await fs.readFile(projectPath(id), "utf8");
-    const doc = JSON.parse(raw) as OpenFrameDocument;
-    assertDocument(doc);
-    return doc;
+    raw = await fs.readFile(target, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw Object.assign(new Error(`Projekt ${id} nicht gefunden`), { statusCode: 404 });
     }
     throw error;
   }
+  let doc: OpenFrameDocument;
+  try {
+    doc = JSON.parse(raw) as OpenFrameDocument;
+  } catch {
+    throw Object.assign(
+      new Error(
+        `Projektdatei ist beschädigt (kein gültiges JSON): ${target}. Bitte aus Git oder aus projects/.history/<projekt-id>/ wiederherstellen.`,
+      ),
+      { statusCode: 400 },
+    );
+  }
+  assertDocument(doc);
+  return doc;
 }
 
 const HISTORY_LIMIT = 20;
@@ -139,7 +151,24 @@ export async function writeProject(id: string, doc: OpenFrameDocument): Promise<
     id,
     updatedAt: new Date().toISOString(),
   };
-  await fs.writeFile(projectPath(id), JSON.stringify(normalized, null, 2), "utf8");
+  // Atomar schreiben (#30): erst Temp-Datei im selben Verzeichnis (fsync),
+  // dann Rename auf den Zielnamen – ein Crash lässt nie eine halb
+  // geschriebene Datei am Ziel zurück, höchstens eine alte Temp-Datei.
+  const target = projectPath(id);
+  const tmp = `${target}.tmp-${process.pid}-${Date.now().toString(36)}`;
+  try {
+    const handle = await fs.open(tmp, "w");
+    try {
+      await handle.writeFile(JSON.stringify(normalized, null, 2), "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(tmp, target);
+  } catch (error) {
+    await fs.unlink(tmp).catch(() => {});
+    throw error;
+  }
   return normalized;
 }
 
@@ -185,6 +214,25 @@ async function uniqueProjectId(name: string): Promise<string> {
   return `${base}-${Date.now().toString(36)}`;
 }
 
+/** Importiert ein exportiertes Dokument (#56): neue ID, Namens-Kollision via „(importiert)“ kennzeichnen. */
+export async function importProject(doc: OpenFrameDocument): Promise<OpenFrameDocument> {
+  assertDocument(doc);
+  const existing = await listProjects();
+  const cleanName = (doc.name?.trim() || "Importiertes Design").slice(0, 120);
+  const name = existing.some((p) => p.name.toLowerCase() === cleanName.toLowerCase())
+    ? `${cleanName} (importiert)`
+    : cleanName;
+  const id = await uniqueProjectId(name);
+  const copy: OpenFrameDocument = {
+    ...structuredClone(doc),
+    id,
+    name,
+    version: CURRENT_DOCUMENT_VERSION,
+    createdAt: new Date().toISOString(),
+  };
+  return writeProject(id, copy);
+}
+
 export async function createProject(name: string): Promise<OpenFrameDocument> {
   const cleanName = name.trim() || "Unbenannt";
   const id = await uniqueProjectId(cleanName);
@@ -211,8 +259,19 @@ export function assetFilePath(name: string): string {
   return path.join(ASSETS_DIR, name);
 }
 
+/** Hartes Limit pro Asset (#34) – darüber wird mit klarer Meldung abgelehnt statt unbegrenzt zu speichern. */
+export const MAX_ASSET_BYTES = 15 * 1024 * 1024;
+
 export async function saveAsset(originalName: string, data: Buffer): Promise<{ file: string; url: string }> {
   if (!data.length) throw Object.assign(new Error("Leere Bilddaten"), { statusCode: 400 });
+  if (data.length > MAX_ASSET_BYTES) {
+    throw Object.assign(
+      new Error(
+        `Bild ist zu groß (${(data.length / 1024 / 1024).toFixed(1)} MB, Limit ${MAX_ASSET_BYTES / 1024 / 1024} MB). Bitte vorher verkleinern/komprimieren (z. B. längste Kante ≤ 4096 px).`,
+      ),
+      { statusCode: 400 },
+    );
+  }
   await ensureAssetsDir();
   const ext = path.extname(originalName).toLowerCase().replace(/[^.a-z0-9]/g, "") || ".png";
   const base =

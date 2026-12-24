@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDocument, createNode } from "./defaults";
+import { createDocument, createNode, DEFAULT_TEXT } from "./defaults";
 import { applyOps } from "./ops";
 import { renderNodeSvg } from "./render";
 import { nodeFromInput, normalizePaint } from "./normalize";
@@ -18,6 +18,47 @@ describe("render", () => {
     expect(rendered.height).toBe(100);
     expect(rendered.svg).toContain("<svg");
     expect(rendered.svg).toContain('width="400"');
+  });
+});
+
+/**
+ * Snapshot-Regressionstest für den SVG-Renderer (#43).
+ * Nach bewussten Renderer-Änderungen mit `npm test -- -u` aktualisieren
+ * und den Snapshot-Diff im PR prüfen.
+ */
+describe("render snapshot", () => {
+  it("renders a representative frame deterministically", () => {
+    const frame = createNode("frame", { name: "Fixture", width: 320, height: 200 });
+    const gradientCard = createNode("rectangle", {
+      name: "Card",
+      x: 20,
+      y: 20,
+      width: 160,
+      height: 90,
+      rotation: 8,
+      fills: [
+        {
+          type: "linear-gradient",
+          angle: 135,
+          stops: [
+            { color: "#8b7cf6", position: 0 },
+            { color: "#22d3ee", position: 1 },
+          ],
+        },
+      ],
+      effects: [{ id: "fx-fixture", type: "drop-shadow", visible: true, color: "rgba(0,0,0,0.35)", x: 0, y: 8, blur: 24 }],
+    });
+    const label = createNode("text", {
+      name: "Label",
+      x: 20,
+      y: 140,
+      width: 200,
+      height: 30,
+      text: { ...DEFAULT_TEXT, content: "Snapshot", fontSize: 20 },
+    });
+    frame.children = [gradientCard, label];
+    const rendered = renderNodeSvg(frame, { scale: 1 });
+    expect(rendered.svg).toMatchSnapshot();
   });
 });
 

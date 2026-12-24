@@ -175,5 +175,26 @@ if (liveProjectId) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Negativfälle (#57): Fehler müssen als lesbares isError-Ergebnis     */
+/* zurückkommen – keine Exceptions/Stacks, keine stillen Erfolge.     */
+/* ------------------------------------------------------------------ */
+async function expectError(name: string, args: Record<string, unknown>): Promise<void> {
+  const result = await client.callTool({ name, arguments: args });
+  const first = Array.isArray(result.content) ? result.content[0] : undefined;
+  const text = first && "text" in first ? first.text : "";
+  if (!result.isError) throw new Error(`[negativ] ${name} hätte fehlschlagen müssen, kam aber erfolgreich zurück`);
+  if (!text.trim() || /^\s*at\s/m.test(text) || text.includes("node_modules")) {
+    throw new Error(`[negativ] ${name}: Fehlermeldung nicht lesbar: ${text.slice(0, 200)}`);
+  }
+  console.log(`\n[${name}] erwarteter Fehler OK: ${text.split("\n")[0].slice(0, 140)}`);
+}
+
+await expectError("get_document", { projectId: "gibt-es-nicht-123" });
+await expectError("export_frame", { projectId, frameId: "frame-gibt-es-nicht", format: "svg" });
+await expectError("update_node", { projectId, nodeId: "node-gibt-es-nicht", patch: { x: 1 } });
+await expectError("delete_node", { projectId, nodeId: "node-gibt-es-nicht" });
+await expectError("open_project", { projectId: "gibt-es-nicht-123" });
+
 await client.close();
 console.log("\nSmoke-Test abgeschlossen.");
