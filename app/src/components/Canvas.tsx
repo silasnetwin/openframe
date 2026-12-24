@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bounds, SceneNode } from "@openframe/shared";
 import {
   absoluteBounds,
@@ -108,7 +108,6 @@ export function Canvas() {
   const editingTextId = useEditor((s) => s.editingTextId);
   const projectId = useEditor((s) => s.projectId);
   const setSelection = useEditor((s) => s.setSelection);
-  const setTool = useEditor((s) => s.setTool);
   const setViewport = useEditor((s) => s.setViewport);
   const setEditingText = useEditor((s) => s.setEditingText);
   const pushHistory = useEditor((s) => s.pushHistory);
@@ -148,23 +147,37 @@ export function Canvas() {
     return unionBounds(bounds);
   }, [page, selectedNodes]);
 
-  const toScreenRect = (b: Bounds) => ({
-    x: b.x * zoom + pan.x,
-    y: b.y * zoom + pan.y,
-    width: b.width * zoom,
-    height: b.height * zoom,
-  });
+  const toScreenRect = useCallback(
+    (b: Bounds) => ({
+      x: b.x * zoom + pan.x,
+      y: b.y * zoom + pan.y,
+      width: b.width * zoom,
+      height: b.height * zoom,
+    }),
+    [zoom, pan],
+  );
 
   const selectionScreen = selectionBounds ? toScreenRect(selectionBounds) : null;
 
+  const singleRotation = selectedNodes.length === 1 ? (selectedNodes[0]!.rotation ?? 0) : 0;
+
   const handlePoints = useMemo(() => {
     if (!selectionScreen || selectedNodes.length !== 1) return [];
-    return HANDLES.map(([id, fx, fy]) => ({
-      id,
-      x: selectionScreen.x + fx * selectionScreen.width,
-      y: selectionScreen.y + fy * selectionScreen.height,
-    }));
-  }, [selectionScreen, selectedNodes.length]);
+    const cx = selectionScreen.x + selectionScreen.width / 2;
+    const cy = selectionScreen.y + selectionScreen.height / 2;
+    const rad = (singleRotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return HANDLES.map(([id, fx, fy]) => {
+      const px = selectionScreen.x + fx * selectionScreen.width - cx;
+      const py = selectionScreen.y + fy * selectionScreen.height - cy;
+      return {
+        id,
+        x: cx + px * cos - py * sin,
+        y: cy + px * sin + py * cos,
+      };
+    });
+  }, [selectionScreen, selectedNodes.length, singleRotation]);
 
   const hoveredBounds = useMemo(() => {
     if (!page || !hoveredId || selection.includes(hoveredId)) return null;
@@ -201,7 +214,7 @@ export function Canvas() {
     if (!page || !editingNode) return null;
     const bounds = nodeBoundsById(page.children, editingNode.id);
     return bounds ? toScreenRect(bounds) : null;
-  }, [page, editingNode, zoom, pan]);
+  }, [page, editingNode, toScreenRect]);
 
   /* ------------------------------- Koordinaten ------------------------------- */
 
@@ -384,7 +397,6 @@ export function Canvas() {
   useEffect(() => {
     const timer = setTimeout(fitView, 40);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   useEffect(() => {
@@ -611,16 +623,29 @@ export function Canvas() {
           drag.pushed = true;
         }
         if (!drag.pushed) break;
+        // Raster-Snapping: Positionen auf 8px einrasten, Shift schaltet es temporär aus (#8, Teil)
+        const snap = (value: number) => (event.shiftKey ? round(value) : Math.round(value / 8) * 8);
         const patches: Record<string, Record<string, unknown>> = {};
         for (const [id, position] of drag.initial) {
-          patches[id] = { x: round(position.x + dx), y: round(position.y + dy) };
+          patches[id] = { x: snap(position.x + dx), y: snap(position.y + dy) };
         }
         updateNodesSilent(patches);
         break;
       }
       case "resize": {
-        const dx = world.x - drag.start.x;
-        const dy = world.y - drag.start.y;
+        // Bei rotierten Nodes das Delta in das lokale (rotierte) Koordinatensystem transformieren (#11).
+        const rotation = findNode(page.children, drag.nodeId)?.rotation ?? 0;
+        let dx = world.x - drag.start.x;
+        let dy = world.y - drag.start.y;
+        if (rotation) {
+          const rad = (-rotation * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          const rx = dx * cos - dy * sin;
+          const ry = dx * sin + dy * cos;
+          dx = rx;
+          dy = ry;
+        }
         if (!drag.pushed && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
           pushHistory();
           drag.pushed = true;
@@ -802,7 +827,13 @@ export function Canvas() {
         {selectionScreen && (
           <div
             className="pointer-events-none absolute border border-accent"
-            style={{ left: selectionScreen.x, top: selectionScreen.y, width: selectionScreen.width, height: selectionScreen.height }}
+            style={{
+              left: selectionScreen.x,
+              top: selectionScreen.y,
+              width: selectionScreen.width,
+              height: selectionScreen.height,
+              transform: singleRotation ? `rotate(${singleRotation}deg)` : undefined,
+            }}
           />
         )}
 

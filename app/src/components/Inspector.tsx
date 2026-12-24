@@ -215,6 +215,8 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
   const doc = useEditor((s) => s.doc);
   const deleteSelected = useEditor((s) => s.deleteSelected);
   const duplicateSelected = useEditor((s) => s.duplicateSelected);
+  const pushHistory = useEditor((s) => s.pushHistory);
+  const updateNodesSilent = useEditor((s) => s.updateNodesSilent);
 
   let bounds: Bounds | null = null;
   if (doc) {
@@ -224,6 +226,53 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
       .filter((b): b is Bounds => b !== null);
     bounds = unionBounds(all);
   }
+
+  /** X/Y verschiebt alle ausgewählten Nodes um das jeweilige Delta. */
+  const moveSelection = (axis: "x" | "y", value: number) => {
+    if (!bounds) return;
+    const delta = value - bounds[axis];
+    if (!Number.isFinite(delta) || delta === 0) return;
+    const patches: Record<string, Record<string, unknown>> = {};
+    for (const node of nodes) {
+      if (node.locked) continue;
+      patches[node.id] = axis === "x" ? { x: node.x + delta } : { y: node.y + delta };
+    }
+    if (Object.keys(patches).length) {
+      pushHistory();
+      updateNodesSilent(patches);
+    }
+  };
+
+  /** W/H skaliert die Auswahl proportional ab der oberen linken Kante der Auswahlbox. */
+  const scaleSelection = (axis: "width" | "height", value: number) => {
+    if (!doc || !bounds || value <= 0) return;
+    const factor = value / bounds[axis];
+    if (!Number.isFinite(factor) || factor === 1) return;
+    const page = getActivePage(doc);
+    const patches: Record<string, Record<string, unknown>> = {};
+    for (const node of nodes) {
+      if (node.locked) continue;
+      const abs = nodeBoundsById(page.children, node.id);
+      if (!abs) continue;
+      // Eltern-Ursprung = absolute Position minus lokaler Position der Node.
+      const originX = abs.x - node.x;
+      const originY = abs.y - node.y;
+      patches[node.id] = {
+        x: bounds.x + (abs.x - bounds.x) * factor - originX,
+        y: bounds.y + (abs.y - bounds.y) * factor - originY,
+        width: Math.max(1, node.width * (axis === "width" ? factor : 1)),
+        height: Math.max(1, node.height * (axis === "height" ? factor : 1)),
+      };
+      if (axis === "width") delete patches[node.id]!.y;
+      if (axis === "height") delete patches[node.id]!.x;
+      // Auf der nicht skalierten Achse bleibt die Position unverändert (s.o. gelöscht),
+      // die Größe auf dieser Achse wird durch den width/height-Eintrag oben nicht skaliert.
+    }
+    if (Object.keys(patches).length) {
+      pushHistory();
+      updateNodesSilent(patches);
+    }
+  };
 
   return (
     <Shell>
@@ -239,10 +288,10 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
       <div className="space-y-3 p-3">
         {bounds && (
           <div className="grid grid-cols-2 gap-1.5">
-            <NumberInput label="X" value={bounds.x} onChange={() => {}} />
-            <NumberInput label="Y" value={bounds.y} onChange={() => {}} />
-            <NumberInput label="W" value={bounds.width} onChange={() => {}} />
-            <NumberInput label="H" value={bounds.height} onChange={() => {}} />
+            <NumberInput label="X" value={bounds.x} onChange={(value) => moveSelection("x", value)} />
+            <NumberInput label="Y" value={bounds.y} onChange={(value) => moveSelection("y", value)} />
+            <NumberInput label="W" value={bounds.width} min={1} onChange={(value) => scaleSelection("width", value)} />
+            <NumberInput label="H" value={bounds.height} min={1} onChange={(value) => scaleSelection("height", value)} />
           </div>
         )}
         <div className="flex gap-1.5">

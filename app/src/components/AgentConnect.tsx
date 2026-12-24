@@ -17,7 +17,7 @@ async function copyText(text: string): Promise<boolean> {
     try {
       ok = document.execCommand("copy");
     } catch {
-      ok = false;
+      /* Clipboard nicht verfügbar – Rückgabewert bleibt false */
     }
     ta.remove();
     return ok;

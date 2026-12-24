@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ExportPreset, OpenFrameDocument, Page, ProjectSummary, SceneNode, SceneOp, Tool } from "@openframe/shared";
+import type { ExportPreset, OpenFrameDocument, ProjectSummary, SceneNode, SceneOp, Tool } from "@openframe/shared";
 import { applyOps, cloneNode, createId, createNode, findNode, findNodePath, getActivePage, nodeContains, walkNodes } from "@openframe/shared";
 import { api } from "../lib/api";
 

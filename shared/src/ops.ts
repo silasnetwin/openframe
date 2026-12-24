@@ -118,6 +118,58 @@ function insertInto(doc: OpenFrameDocument, node: SceneNode, parentId: string | 
   }
 }
 
+/**
+ * Ordnet die Kinder einer Auto-Layout-Node neu an (in-place auf der geklonten
+ * Struktur in applyOp). Gleiche Mathematik wie der manuelle „Auf Kinder
+ * anwenden“-Button im Inspector. Läuft als Teil derselben Operation, damit
+ * ein Undo-Schritt Kindänderung + Reflow gemeinsam zurücknimmt (#12).
+ */
+export function layoutAutoLayoutChildren(node: SceneNode): void {
+  const layout = node.autoLayout;
+  if (!layout?.enabled || !node.children?.length) return;
+  const isRow = layout.direction === "row";
+  const innerW = Math.max(0, node.width - layout.padding.left - layout.padding.right);
+  const innerH = Math.max(0, node.height - layout.padding.top - layout.padding.bottom);
+  const sizes = node.children.map((child) => (isRow ? child.width : child.height));
+  const total = sizes.reduce((a, b) => a + b, 0) + layout.gap * Math.max(0, node.children.length - 1);
+  const available = isRow ? innerW : innerH;
+
+  let cursor = isRow ? layout.padding.left : layout.padding.top;
+  if (layout.justifyContent === "center") cursor += (available - total) / 2;
+  if (layout.justifyContent === "end") cursor += available - total;
+  const gap =
+    layout.justifyContent === "space-between" && node.children.length > 1
+      ? layout.gap + (available - total) / (node.children.length - 1)
+      : layout.gap;
+
+  node.children.forEach((child, index) => {
+    const childSize = sizes[index]!;
+    const crossSpace = isRow ? innerH : innerW;
+    const childCross = isRow ? child.height : child.width;
+    let cross = isRow ? layout.padding.top : layout.padding.left;
+    if (layout.alignItems === "center") cross += (crossSpace - childCross) / 2;
+    if (layout.alignItems === "end") cross += crossSpace - childCross;
+    if (isRow) {
+      child.x = cursor;
+      child.y = cross;
+      if (layout.alignItems === "stretch") child.height = innerH;
+    } else {
+      child.x = cross;
+      child.y = cursor;
+      if (layout.alignItems === "stretch") child.width = innerW;
+    }
+    cursor += childSize + gap;
+  });
+}
+
+/** Reflow aller aktivierten Auto-Layout-Nodes einer Seite, Eltern vor Kindern (Stretch kaskadiert). */
+export function reflowAutoLayout(nodes: SceneNode[]): void {
+  for (const node of nodes) {
+    layoutAutoLayoutChildren(node);
+    if (node.children?.length) reflowAutoLayout(node.children);
+  }
+}
+
 export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument {
   const next = structuredClone(doc);
 
@@ -167,6 +219,11 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
       if (next.pages.some((p) => p.id === op.pageId)) next.activePageId = op.pageId;
       break;
     }
+  }
+
+  // Auto-Layout: betroffene Frames sofort neu anordnen (Teil dieser Operation, #12).
+  if (op.op === "add_node" || op.op === "update_node" || op.op === "delete_node") {
+    for (const page of next.pages) reflowAutoLayout(page.children);
   }
 
   next.updatedAt = new Date().toISOString();

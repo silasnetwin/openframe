@@ -42,14 +42,14 @@ Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official 
 - Export as SVG, PNG (2×) or JSON.
 
 ### 🤖 AI-Native MCP Server
-- Built-in MCP server over stdio (`server/src/mcp.ts`) with 11 design tools.
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 12 design tools.
 - Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
 - Works headless too: without the editor, the server applies changes directly to the project file.
 - Export frames as high-resolution SVG or PNG straight from the agent.
 
 ## Quick Start
 
-Requirements: Node.js 20+ and npm.
+Requirements: Node.js 22+ and npm (`engines` in `package.json` enforces this).
 
 ```bash
 git clone https://github.com/silasnetwin/openframe.git
@@ -180,6 +180,13 @@ To use OpenFrame from **any** project folder, register it once in the global con
 `cwd` makes sure `tsx` resolves from OpenFrame's `node_modules`, no matter which project the agent is running in.
 If the local server or the editor UI is not running, the MCP server starts them automatically in the background on the first tool call.
 
+#### MCP server lifecycle & local security
+
+- **Auto-start:** on the first tool call the MCP server probes `GET /api/health`. If an OpenFrame server already answers, it is reused (starting a second MCP server therefore does not start a second backend). If the port answers with something that is not OpenFrame, the MCP server fails with a clear error instead of spawning a duplicate that would crash on the occupied port. Missing server/UI processes are started **detached** (`detached: true`, `unref()`): they intentionally keep running after the MCP client disconnects so the editor stays available – stop them like any other dev server (close the terminal / end the `tsx`/Vite processes). In desktop mode (`OPENFRAME_DESKTOP=1`) no auto-start happens; the desktop app owns the server lifecycle.
+- **CORS:** the REST API only allows loopback browser origins (`localhost`/`127.0.0.1`, any port) plus origins listed in `OPENFRAME_CORS_ORIGINS` (comma-separated). Requests without an `Origin` header (MCP server, curl) are treated as local clients.
+- **WebSocket hub:** connections from non-loopback origins are rejected (close code 4403, logged). Optionally set `OPENFRAME_HUB_TOKEN` on the server and pass the same value to MCP clients via the `OPENFRAME_HUB_TOKEN` environment variable to require a shared secret for hub connections.
+- **Document versions:** `server/src/storage.ts` keeps `CURRENT_DOCUMENT_VERSION` and `migrateDocument()`. Files from newer versions produce a clear “created with a newer OpenFrame version” error instead of a generic failure.
+
 ### Claude Desktop
 
 ```json
@@ -218,6 +225,7 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `update_node` | Patch node properties (nested objects merge, arrays replace) |
 | `delete_node` | Delete a node and all of its children |
 | `add_page` | Add a page to the project |
+| `apply_ops` | Apply several scene operations (add/update/delete nodes, pages) atomically in one call – the efficient path for larger changes |
 | `export_frame` | Export a frame as SVG or high-resolution PNG to `./exports` |
 
 ### Example prompt
@@ -256,13 +264,17 @@ OpenFrame/
 | `npm run desktop:dev` | Desktop app (Electron) in a window |
 | `npm run desktop:dist` | Build Windows Setup + Portable `.exe` |
 | `npm run typecheck` | Type-check all workspaces |
+| `npm test` | Unit tests for `shared/` (Vitest) |
+| `npm run lint` | ESLint over all workspaces (Prettier config included) |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## Known Limitations & Roadmap
 
-- **Background blur** is rendered in the live editor via `backdrop-filter`; it is omitted from SVG/PNG exports (SVG has no backdrop access).
-- **Auto layout** stores flex properties and arranges children on demand – it does not reflow continuously.
+- **Background blur** is rendered in the live editor via `backdrop-filter`; it is omitted from SVG/PNG exports (SVG has no backdrop access). The export panel warns when the exported target contains background blur.
+- **Auto layout** reflows children immediately when nodes are added, deleted or resized inside an enabled auto-layout frame (as part of the same undo step); manual positioning inside such a frame is overridden by the layout.
 - **Text wrapping** uses exact canvas metrics in the browser; headless exports approximate glyph widths.
-- **Rotated nodes** show axis-aligned selection boxes.
+- **Rotated nodes**: the selection box and resize handles follow the rotation; west/north resizing on rotated nodes is approximate (the center shift is computed in unrotated coordinates).
 - **Images** are stored under `projects/assets` and served by the local server; standalone exports inline them automatically.
 - **Single-user editing**: the WebSocket link synchronizes AI agents, not multiple human collaborators.
 

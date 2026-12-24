@@ -40,7 +40,17 @@ jobs:
       - name: Server/MCP für Desktop bündeln
         run: npm run desktop:bundle
 
+      - name: Code-Signing (optional, secret-basiert)
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+        run: |
+          if ($env:CSC_LINK) { Write-Host "Signing-Zertifikat konfiguriert – electron-builder signiert." }
+          else { Write-Host "Kein WINDOWS_CSC_LINK-Secret gesetzt – App wird unsigniert gebaut (SmartScreen-Warnung möglich, #17)." }
+
       - name: Desktop-App bauen (Installer + Portable)
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
         run: npm --prefix desktop run dist
 
       - name: Release erstellen / Artefakte hochladen

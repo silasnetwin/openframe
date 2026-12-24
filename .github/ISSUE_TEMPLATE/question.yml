@@ -1,0 +1,12 @@
+name: Question
+description: Ask how something works or get help using OpenFrame
+labels: [question]
+body:
+  - type: textarea
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you tried

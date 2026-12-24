@@ -1,0 +1,26 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Short numbered steps.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: OpenFrame version / commit
+  - type: input
+    attributes:
+      label: Environment
+      description: e.g. Windows 11, Node 22, desktop app or `npm run dev`
+  - type: textarea
+    attributes:
+      label: Logs / screenshots

@@ -19,5 +19,8 @@
     "electron@41.10.7": true,
     "esbuild@0.28.2": true,
     "electron-winstaller@5.4.0": true
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

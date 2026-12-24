@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Unit tests
+        run: npm test --if-present
+      - name: Build
+        run: npm run build
+      - name: Start server for smoke test
+        run: |
+          nohup npm run start > /tmp/openframe-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4321/api/health; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/openframe-server.log
+          exit 1
+      - name: MCP smoke test
+        run: npm run smoke:mcp

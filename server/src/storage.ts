@@ -23,10 +23,40 @@ export async function ensureProjectsDir(): Promise<void> {
   await fs.mkdir(PROJECTS_DIR, { recursive: true });
 }
 
+/** Aktuelle unterstützte Dokumentversion. Beim nächsten Schema-Bump hier + in migrateDocument erweitern. */
+export const CURRENT_DOCUMENT_VERSION = 1;
+
+/**
+ * Migriert ein älteres Dokument schrittweise auf CURRENT_DOCUMENT_VERSION.
+ * Aktuell gibt es nur Version 1 (Identität). Neue Schema-Versionen fügen
+ * hier ihre Schritte hinzu (z.B. `if (doc.version === 1) { ...; doc.version = 2; }`)
+ * und erhöhen CURRENT_DOCUMENT_VERSION.
+ */
+export function migrateDocument<T extends { version?: number }>(doc: T): T {
+  const migrated = doc as T & { version?: number };
+  while ((migrated.version ?? 0) < CURRENT_DOCUMENT_VERSION) {
+    // Platz für Migrationsschritte älterer Versionen (derzeit keine nötig: v1 ist aktuell).
+    migrated.version = CURRENT_DOCUMENT_VERSION;
+  }
+  return migrated;
+}
+
 export function assertDocument(value: unknown): asserts value is OpenFrameDocument {
   if (!value || typeof value !== "object") throw Object.assign(new Error("Ungültiges Dokument"), { statusCode: 400 });
   const doc = value as Partial<OpenFrameDocument>;
-  if (doc.version !== 1) throw Object.assign(new Error("Nicht unterstützte Dokumentversion"), { statusCode: 400 });
+  const version = typeof doc.version === "number" ? doc.version : NaN;
+  if (Number.isNaN(version) || version < 1) {
+    throw Object.assign(new Error(`Ungültige Dokumentversion: ${String(doc.version)}`), { statusCode: 400 });
+  }
+  if (version > CURRENT_DOCUMENT_VERSION) {
+    throw Object.assign(
+      new Error(
+        `Datei wurde mit einer neueren OpenFrame-Version erstellt (Dokumentversion ${version}, unterstützt: bis ${CURRENT_DOCUMENT_VERSION}). Bitte OpenFrame aktualisieren oder die Datei unverändert lassen.`,
+      ),
+      { statusCode: 400 },
+    );
+  }
+  migrateDocument(doc as { version?: number });
   if (typeof doc.id !== "string" || !Array.isArray(doc.pages) || doc.pages.length === 0) {
     throw Object.assign(new Error("Dokument benötigt id und mindestens eine Seite"), { statusCode: 400 });
   }
@@ -79,9 +109,31 @@ export async function readProject(id: string): Promise<OpenFrameDocument> {
   }
 }
 
+const HISTORY_LIMIT = 20;
+
+/** Sichert den bisherigen Dateistand unter projects/.history/<id>/ (rotierend, zuletzt 20). */
+async function snapshotBeforeOverwrite(id: string): Promise<void> {
+  const target = projectPath(id);
+  let previous: string;
+  try {
+    previous = await fs.readFile(target, "utf8");
+  } catch {
+    return; // neues Projekt – nichts zu sichern
+  }
+  const dir = path.join(PROJECTS_DIR, ".history", id);
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await fs.writeFile(path.join(dir, `${stamp}${EXT}`), previous, "utf8");
+  const entries = (await fs.readdir(dir)).filter((e) => e.endsWith(EXT)).sort();
+  for (const stale of entries.slice(0, Math.max(0, entries.length - HISTORY_LIMIT))) {
+    await fs.unlink(path.join(dir, stale)).catch(() => {});
+  }
+}
+
 export async function writeProject(id: string, doc: OpenFrameDocument): Promise<OpenFrameDocument> {
   assertDocument(doc);
   await ensureProjectsDir();
+  await snapshotBeforeOverwrite(id);
   const normalized: OpenFrameDocument = {
     ...structuredClone(doc),
     id,

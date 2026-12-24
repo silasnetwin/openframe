@@ -13,6 +13,7 @@ import WebSocket from "ws";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { spawn } from "node:child_process";
+import { APP_VERSION } from "./version.js";
 import {
   contrastingTextColor,
   createFrame,
@@ -47,6 +48,21 @@ async function probe(url: string, timeoutMs = 1500): Promise<boolean> {
     return response.ok;
   } catch {
     return false;
+  }
+}
+
+/** "up" = OpenFrame antwortet, "foreign" = Port belegt durch etwas anderes, "down" = nichts da. */
+async function probeServer(): Promise<"up" | "foreign" | "down"> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const response = await fetch(`${SERVER_URL}/api/health`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!response.ok) return "foreign";
+    const body = (await response.json().catch(() => null)) as { name?: string } | null;
+    return body?.name === "OpenFrame" ? "up" : "foreign";
+  } catch {
+    return "down";
   }
 }
 
@@ -85,7 +101,13 @@ function ensureBackend(): Promise<void> {
   if (ensuringBackend) return ensuringBackend;
   ensuringBackend = (async () => {
     const healthUrl = `${SERVER_URL}/api/health`;
-    const serverUp = await probe(healthUrl);
+    const serverState = await probeServer();
+    if (serverState === "foreign") {
+      throw new Error(
+        `Port von ${SERVER_URL} ist belegt, antwortet aber nicht als OpenFrame-Server (/api/health). Bitte den anderen Prozess beenden oder OPENFRAME_URL auf einen freien Port zeigen lassen. Es wurde kein zweiter Server gestartet.`,
+      );
+    }
+    const serverUp = serverState === "up";
     const uiUp = await probe(UI_URL);
 
     // Desktop-App: kein npm-Autostart – die App selbst muss laufen.
@@ -137,7 +159,8 @@ class Bridge {
     this.connecting = (async () => {
       await ensureBackend();
       return new Promise<WebSocket>((resolve, reject) => {
-        const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent&name=${encodeURIComponent(agentDisplayName())}`;
+        const hubToken = (process.env.OPENFRAME_HUB_TOKEN ?? "").trim();
+        const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent&name=${encodeURIComponent(agentDisplayName())}${hubToken ? `&token=${encodeURIComponent(hubToken)}` : ""}`;
         const ws = new WebSocket(url);
         const timer = setTimeout(() => {
           ws.terminate();
@@ -417,7 +440,7 @@ function normalizePatch(patch: Record<string, unknown>): Record<string, unknown>
 /* ------------------------------------------------------------------ */
 
 const server = new McpServer(
-  { name: "openframe", version: "0.3.0" },
+  { name: "openframe", version: APP_VERSION },
   {
     instructions:
       "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node (oder add_image für Bilder) für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
@@ -779,6 +802,42 @@ server.registerTool(
         ops: [{ op: "add_page", page, setActive: true }],
       });
       return { projectId, pageId: page.id, name: page.name, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "apply_ops",
+  {
+    title: "Mehrere Operationen atomar anwenden",
+    description:
+      "Führt mehrere Szenegraph-Operationen in einem Tool-Call aus (add_node, update_node, delete_node, add_page, update_page, delete_page, set_active_page). " +
+      "Effizientester Weg für größere Änderungen: ein Call statt vieler add_node/update_node-Aufrufe. Operationen werden nacheinander angewendet; schlägt eine fehl, meldet das Tool den Fehler." +
+      linkHint,
+    inputSchema: {
+      projectId: projectIdSchema,
+      ops: z
+        .array(z.record(z.string(), z.unknown()))
+        .min(1)
+        .describe(
+          "SceneOps, z.B. { op: 'add_node', node: {...}, parentId: '...' }, { op: 'update_node', nodeId: '...', patch: {...} }, { op: 'delete_node', nodeId: '...' }",
+        ),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const ops = args.ops.map((op) => {
+        const next: Record<string, unknown> = { ...op };
+        if (next.op === "update_node" && next.patch && typeof next.patch === "object") {
+          next.patch = normalizePatch(next.patch as Record<string, unknown>);
+        }
+        if (next.op === "add_node" && next.node && typeof next.node === "object") {
+          next.node = normalizePatch(next.node as Record<string, unknown>);
+        }
+        return next;
+      });
+      await bridge.request({ kind: "apply_ops", projectId, ops: ops as never });
+      return { projectId, applied: ops.length, ops: ops.map((o) => String(o.op ?? "unbekannt")), projectUrl: projectUrl(projectId) };
     }),
 );
 

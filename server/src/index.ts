@@ -7,6 +7,8 @@ import path from "node:path";
 import type { OpenFrameDocument } from "@openframe/shared";
 import { Hub } from "./hub.js";
 import { buildAgentConnect } from "./agentConnect.js";
+import { APP_VERSION } from "./version.js";
+import { checkWebSocketRequest, corsOrigin, isAllowedOrigin } from "./security.js";
 import {
   assertDocument,
   createProject,
@@ -40,12 +42,23 @@ const app = Fastify({
   bodyLimit: 50 * 1024 * 1024,
 });
 
-await app.register(cors, { origin: true });
+await app.register(cors, { origin: corsOrigin });
 await app.register(websocket);
+
+// CORS allein verhindert serverseitig keine Ausführung (nur das Lesen der
+// Antwort im Browser) – fremde Browser-Originen daher hart abweisen (#5).
+app.addHook("onRequest", async (request, reply) => {
+  const url = request.url.split("?")[0] ?? "";
+  if (!(url.startsWith("/api") || url === "/ws")) return;
+  if (!isAllowedOrigin(request.headers.origin)) {
+    request.log.warn(`[security] Origin ${request.headers.origin} für ${url} abgelehnt`);
+    await reply.status(403).send({ error: "Origin ist für die lokale OpenFrame-API nicht zugelassen" });
+  }
+});
 
 const hub = new Hub((message) => app.log.info(message));
 
-app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.3.0" }));
+app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: APP_VERSION }));
 
 /** Alle Pfade/Snippets/Prompt für „Connect to your agent“ (oben rechts im Editor). */
 app.get("/api/agent-connect", async () => buildAgentConnect(hub.stats()));
@@ -112,6 +125,16 @@ app.post("/api/exports", async (request) => {
 
 app.get("/ws", { websocket: true }, (socket, request) => {
   const query = request.query as Record<string, string | undefined>;
+  const rejection = checkWebSocketRequest(
+    request.headers.origin,
+    query.token,
+    request.headers["x-openframe-token"],
+  );
+  if (rejection) {
+    app.log.warn(`[ws] Verbindung abgelehnt: ${rejection}`);
+    socket.close(4403, rejection);
+    return;
+  }
   const role = query.role === "agent" ? "agent" : "editor";
   hub.attach(socket, role, query.projectId, query.name ?? query.agentName ?? query.agent);
 });

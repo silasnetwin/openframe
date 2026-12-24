@@ -138,6 +138,41 @@ export function ExportSection() {
 
   if (!doc || !resolved || !target) return null;
 
+  const hasBackgroundBlur = (() => {
+    const visit = (node: { effects?: Array<{ type: string; visible?: boolean }>; children?: unknown[] }): boolean =>
+      (node.effects ?? []).some((e) => e.visible !== false && e.type === "background-blur") ||
+      ((node.children as typeof node[] | undefined) ?? []).some(visit);
+    if (target.kind === "node") return visit(target.node);
+    if (target.kind === "multi") return target.nodes.some(visit);
+    return target.page.children.some(visit);
+  })();
+
+  const handleExportAllFrames = async () => {
+    if (busy || !doc) return;
+    const frames = doc.pages.flatMap((p) => p.children.filter((n) => n.type === "frame"));
+    if (!frames.length) return;
+    setBusy(true);
+    setStatus(null);
+    let count = 0;
+    try {
+      const effectivePresets = presets.length ? presets : [{ id: "default", scale: 2, format: "PNG" as const, previewOpen: false }];
+      for (const frame of frames) {
+        for (const preset of effectivePresets) {
+          const artifact = await createExportArtifact({ kind: "node", node: frame, name: frame.name }, preset, includeEffects);
+          downloadBlob(artifact.filename, artifact.blob);
+          void persistExportCopy(artifact.filename, artifact.dataUrl);
+          count += 1;
+        }
+      }
+      setStatus({ kind: "ok", text: `${count} Exporte für alle Frames gestartet` });
+    } catch (error) {
+      console.error("[openframe] Batch-Export fehlgeschlagen", error);
+      setStatus({ kind: "error", text: error instanceof Error ? error.message : "Batch-Export fehlgeschlagen" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExport = async () => {
     if (busy || presets.length === 0) return;
     setBusy(true);
@@ -302,6 +337,23 @@ export function ExportSection() {
             )}
             <span className="min-w-0 break-words">{status.text}</span>
           </div>
+        )}
+        <button
+          type="button"
+          onClick={() => void handleExportAllFrames()}
+          disabled={busy}
+          data-testid="export-all-frames-button"
+          title="Alle Frames aller Seiten mit den ausgewählten Vorgaben (oder PNG 2×) exportieren"
+          className="mt-1.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
+        >
+          <Download className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 truncate">Alle Frames exportieren</span>
+        </button>
+        {hasBackgroundBlur && (
+          <p className="mt-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9.5px] leading-relaxed text-amber-300">
+            Hinweis: Hintergrund-Blur („Acrylic“) wird im Editor angezeigt, aber in SVG-/PNG-Exporten weggelassen – SVG
+            hat keinen Zugriff auf den Hintergrund hinter dem Frame.
+          </p>
         )}
         <p className="mt-1.5 text-[9px] leading-relaxed text-faint">
           Browser-Download + Kopie in <span className="font-mono text-muted">./exports/</span>

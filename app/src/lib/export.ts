@@ -286,7 +286,7 @@ async function collectFontFaces(usedFamilies: Set<string>): Promise<RawFontFace[
     }
   };
   const considerSheet = (sheet: CSSStyleSheet) => {
-    let rules: CSSRuleList | null = null;
+    let rules: CSSRuleList | null;
     try {
       rules = sheet.cssRules;
     } catch {
