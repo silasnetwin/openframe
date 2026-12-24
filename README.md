@@ -13,7 +13,12 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" />
   <img alt="MCP Ready" src="https://img.shields.io/badge/MCP-Ready-8B5CF6" />
+  <a href="https://github.com/silasnetwin/openframe/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/silasnetwin/openframe/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="https://github.com/silasnetwin/openframe/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/silasnetwin/openframe" /></a>
+  <img alt="Node >=22" src="https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white" />
 </p>
+
+Questions & ideas: please use [GitHub Discussions](https://github.com/silasnetwin/openframe/discussions) (Q&A / Ideas) – issues are for bugs and concrete feature requests.
 
 <p align="center">
   <img src="docs/screenshot-editor.png" alt="OpenFrame editor showing the OpenFrame icon project, designed with the built-in MCP agent" width="100%" />
@@ -260,7 +265,8 @@ OpenFrame/
 | `npm run build` | Build the frontend |
 | `npm start` | Server incl. built frontend |
 | `npm run mcp` | Run the MCP server manually |
-| `npm run smoke:mcp` | End-to-end MCP smoke test |
+| `npm run smoke:mcp` | End-to-end MCP smoke test (incl. negative cases) |
+| `npm run bench` | Performance baseline for large documents (1k/5k nodes) |
 | `npm run desktop:dev` | Desktop app (Electron) in a window |
 | `npm run desktop:dist` | Build Windows Setup + Portable `.exe` |
 | `npm run typecheck` | Type-check all workspaces |
@@ -268,6 +274,60 @@ OpenFrame/
 | `npm run lint` | ESLint over all workspaces (Prettier config included) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
+## Configuration (environment variables)
+
+All variables are optional. See [`.env.example`](.env.example) for a copy-paste template.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `PORT` / `HOST` | Server port / bind address | `4321` / `127.0.0.1` |
+| `LOG_LEVEL` | Fastify log level | `info` |
+| `OPENFRAME_PROJECTS_DIR` | Where `.openframe.json` projects (and `assets/`, `.history/`) live | `./projects` (desktop: `%APPDATA%\OpenFrame\projects`) |
+| `OPENFRAME_EXPORTS_DIR` | Where export copies are written | `./exports` |
+| `OPENFRAME_APP_DIST` | Built frontend directory served by the server | `./app/dist` |
+| `OPENFRAME_CORS_ORIGINS` | Extra browser origins allowed for the API/WS hub (comma-separated; loopback is always allowed, foreign origins get 403) | – |
+| `OPENFRAME_HUB_TOKEN` | Optional shared secret required by WebSocket clients (`?token=` / `x-openframe-token`) | – (disabled) |
+| `OPENFRAME_URL` | MCP → server URL | `http://127.0.0.1:4321` |
+| `OPENFRAME_UI_URL` | Editor UI URL used in deep links | `http://localhost:5173` |
+| `OPENFRAME_DESKTOP` | Set to `1` inside the desktop app (disables MCP npm auto-start) | – |
+| `OPENFRAME_AGENT_NAME` | Display name shown in the editor’s Connect panel | MCP client name / `MCP Agent` |
+| `OPENFRAME_PROJECT_ID` | Preselects the active project in the MCP server | – |
+| `OPENFRAME_WS_TIMEOUT` | Timeout (ms) for editor-forwarded agent requests | `20000` |
+| `OPENFRAME_LIVE_PROJECT_ID` | Smoke test only: also exercise the live-editor path for this project | – |
+| `VITE_API_URL` / `VITE_WS_URL` | Editor frontend: API / WebSocket base override (empty = same origin) | – |
+
+## REST API
+
+Local JSON API served by `server/src/index.ts`. Errors always have the shape `{ "error": "<message>" }` with an HTTP status code (400 validation, 403 foreign origin, 404 unknown project/asset). Requests without an `Origin` header (MCP server, curl) are treated as local clients; browser origins must be loopback (or listed in `OPENFRAME_CORS_ORIGINS`).
+
+| Method | Path | Body / params | Response |
+| --- | --- | --- | --- |
+| GET | `/api/health` | – | `{ ok, name, version }` |
+| GET | `/api/agent-connect` | – | Paths, MCP config snippets and connect prompt for the editor |
+| GET | `/api/projects` | – | `{ projects: ProjectSummary[] }` |
+| POST | `/api/projects` | `{ name }` | Created document |
+| POST | `/api/projects/import` | OpenFrame document JSON | Imported document (new ID; `assertDocument` validates) |
+| GET | `/api/projects/:id` | – | Full document (404 if unknown; 400 with path if the file is corrupt) |
+| PUT | `/api/projects/:id` | Full document | `{ ok, project }` (atomic write with history snapshot) |
+| PATCH | `/api/projects/:id` | `{ name }` | `{ ok, project }` |
+| POST | `/api/projects/:id/duplicate` | `{ name? }` | Duplicated document |
+| DELETE | `/api/projects/:id` | – | `{ ok }` |
+| POST | `/api/assets` | `{ filename, mime?, data }` (Base64/Data-URL, max. 15 MB) | `{ file, url }` |
+| GET | `/api/assets/:name` | – | Image bytes (immutable cache header) |
+| POST | `/api/exports` | `{ filename, data }` (Base64/Data-URL) | `{ file, bytes }` |
+| GET | `/ws?role=editor\|agent&projectId=&name=&token=` | WebSocket hub (see “MCP server lifecycle & local security”) | – |
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `npm run dev` fails with `EADDRINUSE` on 4321/5173 | Another OpenFrame instance (or another app) already uses the port | Stop the other instance, or start the server on another port: `PORT=4331 npm start` and point `OPENFRAME_URL`/`VITE_API_URL` there. The MCP server reuses a running OpenFrame backend automatically and refuses to start a duplicate on a foreign process. |
+| Editor page stays blank / “Server not reachable” | Backend not running, or Vite proxy target down | Run `npm run dev` (not just `dev:app`), check `http://127.0.0.1:4321/api/health`. In the editor, the save indicator’s red dot tooltip shows the exact error with a retry button. |
+| MCP client cannot connect | App/server not started, wrong absolute path, or missing `cwd` (tsx not found, esp. Windows) | Use the editor’s **Connect Agent → Copy Prompt**, or register with absolute paths + `"cwd": "<OpenFrame folder>"` (see examples above). The MCP server auto-starts missing services on first tool call. |
+| SmartScreen warning on first launch | Desktop `.exe` is unsigned (no code-signing certificate yet) | “More info” → “Run anyway”. The release workflow signs automatically once a `WINDOWS_CSC_LINK` secret is configured. |
+| Desktop app does not start | Antivirus quarantined the unsigned binary, or a stale server process holds port 4321 | Re-download from the [latest release](https://github.com/silasnetwin/openframe/releases), allowlist OpenFrame in your AV if needed, and end any leftover `node`/OpenFrame-server processes, then restart. |
+| Project file shows an error when opening | The `.openframe.json` was written by a newer OpenFrame, or is corrupt | Newer file: update OpenFrame (the error message says so). Corrupt file: restore from Git or from `projects/.history/<project-id>/` (the last 20 snapshots). |
 
 ## Known Limitations & Roadmap
 

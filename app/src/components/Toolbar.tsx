@@ -19,6 +19,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Upload,
 } from "lucide-react";
 import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
@@ -67,8 +68,41 @@ function ProjectMenu() {
   const duplicateProject = useEditor((s) => s.duplicateProject);
   const removeProject = useEditor((s) => s.removeProject);
   const refreshProjects = useEditor((s) => s.refreshProjects);
+  const importProject = useEditor((s) => s.importProject);
 
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sortMode, setSortMode] = useState<"updatedAt" | "name" | "nodeCount">("updatedAt");
+  const [importError, setImportError] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const visibleProjects = projects
+    .filter((p) => p.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) =>
+      sortMode === "name"
+        ? a.name.localeCompare(b.name, "de")
+        : sortMode === "nodeCount"
+          ? (b.nodeCount ?? 0) - (a.nodeCount ?? 0)
+          : a.updatedAt < b.updatedAt
+            ? 1
+            : -1,
+    );
+
+  const onImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportError(null);
+    try {
+      const parsed = JSON.parse(await file.text()) as Parameters<typeof importProject>[0];
+      await importProject(parsed);
+      setOpen(false);
+    } catch (error) {
+      setImportError(
+        error instanceof Error
+          ? `Import fehlgeschlagen: ${error.message} – Die Datei muss ein gültiges OpenFrame-Projekt (.openframe.json) sein.`
+          : "Import fehlgeschlagen.",
+      );
+    }
+  };
   const [renaming, setRenaming] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -128,9 +162,37 @@ function ProjectMenu() {
 
       {open && (
         <div className="fade-in absolute left-0 top-full z-50 mt-1 w-72 rounded-lg border border-line bg-panel p-1.5 shadow-2xl shadow-black/40">
-          <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-faint">Projekte</div>
+          <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-faint">
+            Projekte{search ? ` · ${visibleProjects.length} von ${projects.length}` : ""}
+          </div>
+          <div className="flex gap-1 px-1 pb-1.5">
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Projekt suchen…"
+              aria-label="Projekte durchsuchen"
+              className="h-6 min-w-0 flex-1 rounded border border-line bg-panel-2 px-1.5 text-[11px] text-text outline-none focus:border-accent/60"
+            />
+            <select
+              value={sortMode}
+              onChange={(event) => setSortMode(event.target.value as typeof sortMode)}
+              aria-label="Sortierung"
+              title="Sortierung"
+              className="h-6 rounded border border-line bg-panel-2 px-1 text-[10px] text-muted outline-none"
+            >
+              <option value="updatedAt">Zuletzt geändert</option>
+              <option value="name">Name</option>
+              <option value="nodeCount">Objekte</option>
+            </select>
+          </div>
+          {importError && <p className="px-2 pb-1.5 text-[10px] leading-relaxed text-danger">{importError}</p>}
           <div className="max-h-72 overflow-y-auto">
-            {projects.map((project) => (
+            {visibleProjects.length === 0 && (
+              <p className="px-2 py-3 text-center text-[10px] text-faint">
+                {search ? `Keine Projekte für „${search}“` : "Keine Projekte vorhanden"}
+              </p>
+            )}
+            {visibleProjects.map((project) => (
               <div
                 key={project.id}
                 className={`group flex items-center gap-1 rounded-lg px-1 transition-colors ${
@@ -237,6 +299,22 @@ function ProjectMenu() {
           >
             <Plus className="h-3 w-3" /> Neues Projekt
           </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".openframe.json,application/json"
+            className="hidden"
+            onChange={(event) => {
+              void onImportFile(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <button
+            onClick={() => importInputRef.current?.click()}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-panel-3 hover:text-text"
+          >
+            <Upload className="h-3 w-3" /> Projekt importieren (.openframe.json)
+          </button>
           <p className="px-2 pb-1 pt-1.5 text-[9px] leading-relaxed text-faint">
             Projekte liegen lokal in <span className="font-mono text-muted">./projects/</span> als{" "}
             <span className="font-mono text-muted">.openframe.json</span>.
@@ -253,7 +331,11 @@ function ProjectMenu() {
 
 function SaveIndicator() {
   const saveState = useEditor((s) => s.saveState);
+  const saveError = useEditor((s) => s.saveError);
+  const lastSavedAt = useEditor((s) => s.lastSavedAt);
+  const saveNow = useEditor((s) => s.saveNow);
   const live = useEditor((s) => s.liveConnected);
+  const liveRetryInMs = useEditor((s) => s.liveRetryInMs);
 
   const label =
     saveState === "saving"
@@ -265,15 +347,36 @@ function SaveIndicator() {
           : "Bereit";
   const dot =
     saveState === "error" ? "bg-danger" : saveState === "saving" ? "animate-pulse bg-warning" : "bg-success/70";
+  const savedText = lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString("de-DE") : null;
 
   return (
     <div className="flex items-center gap-2 text-[10px] text-faint">
-      <span className="flex items-center gap-1" title={label}>
-        <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-        <span className="hidden 2xl:inline">{label}</span>
-      </span>
+      {saveState === "error" ? (
+        <button
+          onClick={() => void saveNow()}
+          title={`Speichern fehlgeschlagen: ${saveError ?? label}${savedText ? `\nZuletzt erfolgreich gespeichert: ${savedText} Uhr` : "\nNoch nie erfolgreich gespeichert"}\nKlicken zum erneuten Versuchen`}
+          className="flex items-center gap-1 text-danger transition-colors hover:text-danger/80"
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+          <span className="hidden 2xl:inline">{label} – erneut versuchen</span>
+        </button>
+      ) : (
+        <span
+          className="flex items-center gap-1"
+          title={savedText ? `${label} · zuletzt ${savedText} Uhr` : label}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+          <span className="hidden 2xl:inline">{label}</span>
+        </span>
+      )}
       <span
-        title={live ? "Mit dem MCP-Server verbunden – KI-Änderungen erscheinen live" : "Nicht mit dem MCP-Server verbunden"}
+        title={
+          live
+            ? "Mit dem MCP-Server verbunden – KI-Änderungen erscheinen live"
+            : liveRetryInMs > 0
+              ? `Offline – nächster Verbindungsversuch in ${Math.ceil(liveRetryInMs / 1000)} s (MCP-Änderungen erscheinen nicht live)`
+              : "Nicht mit dem MCP-Server verbunden"
+        }
         className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] transition-colors ${
           live ? "border-success/30 bg-success/10 text-success" : "border-line text-faint"
         }`}
