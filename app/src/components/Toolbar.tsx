@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Tool } from "@openframe/shared";
 import { findNode, getActivePage } from "@openframe/shared";
 import {
@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   MousePointer2,
   Pencil,
+  PlugZap,
   Plus,
   Redo2,
   Square,
@@ -22,7 +23,10 @@ import {
 import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
 import { insertImageFiles } from "../lib/imageInsert";
-import { AgentConnectButton } from "./AgentConnect";
+// Connect-Panel erst laden, wenn es gebraucht wird (kleinerer Start-Bundle).
+const AgentConnectButton = lazy(() =>
+  import("./AgentConnect").then((m) => ({ default: m.AgentConnectButton })),
+);
 import { WindowControls } from "./TitleBar";
 import { desktopBridge } from "../lib/desktop";
 
@@ -467,7 +471,16 @@ export function Toolbar() {
         </button>
         <div className="mx-1 h-5 w-px bg-line" />
         <ExportButtons />
-        <AgentConnectButton />
+        <Suspense
+          fallback={
+            <span className="ml-1 flex h-7 items-center gap-1.5 rounded-md bg-accent-soft px-2.5 text-[11px] font-medium text-accent">
+              <PlugZap className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Connect Agent</span>
+            </span>
+          }
+        >
+          <AgentConnectButton />
+        </Suspense>
         <WindowControls />
       </div>
     </header>

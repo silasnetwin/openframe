@@ -6,6 +6,13 @@ directories:
   output: release
   buildResources: build
 
+# Lightweight: stärkste Kompression + nur deutsche/englische Chromium-Locales
+# (spart ~44 MB gegenüber den vollen 55 Sprachenpaketen).
+compression: maximum
+electronLanguages:
+  - de
+  - en-US
+
 # Nur die Electron-Hauptdatei landet in der App selbst.
 files:
   - main.cjs

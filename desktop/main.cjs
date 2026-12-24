@@ -32,6 +32,11 @@ const iconPath = packaged
 let serverChild = null;
 let mainWindow = null;
 
+// Lightweight: kein persistentes Sync-/Occlusion-Tracking – Chromium darf
+// verdeckte Fenster stärker drosseln. Spart CPU/RAM, wenn die App nicht im Fokus ist.
+app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+app.commandLine.appendSwitch("disable-sync");
+
 async function probeHealth(timeoutMs = 1200) {
   try {
     const controller = new AbortController();
@@ -64,6 +69,8 @@ function serverEnv() {
     OPENFRAME_MCP_ENTRY: mcpEntry,
     OPENFRAME_APP_DIST: appDist,
     ELECTRON_RUN_AS_NODE: "1",
+    // Server-Heap deckeln, damit der Kindprozess nicht unbegrenzt wächst.
+    NODE_OPTIONS: "--max-old-space-size=384",
   };
   if (packaged) {
     const userData = app.getPath("userData");
@@ -130,6 +137,9 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      enableWebSQL: false,
+      backgroundThrottling: true,
       preload: path.join(__dirname, "preload.cjs"),
     },
   });
