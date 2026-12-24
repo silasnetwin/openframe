@@ -1,6 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Tool } from "@openframe/shared";
-import { findNode, getActivePage } from "@openframe/shared";
 import {
   Check,
   ChevronDown,
@@ -21,7 +20,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useEditor } from "../store/editor";
-import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
+import { createExportArtifact, downloadBlob, exportDocumentJson, resolveExportTarget } from "../lib/export";
 import { insertImageFiles } from "../lib/imageInsert";
 // Connect-Panel erst laden, wenn es gebraucht wird (kleinerer Start-Bundle).
 const AgentConnectButton = lazy(() =>
@@ -363,29 +362,35 @@ function ToolGroup() {
 function ExportButtons() {
   const [busy, setBusy] = useState(false);
 
+  // Gleiches Exportziel wie im Inspector (Node / Mehrfachauswahl / Seite),
+  // statt nur das erste ausgewählte Objekt zu berücksichtigen.
   const getTarget = () => {
     const { doc, selection } = useEditor.getState();
     if (!doc) return null;
-    const page = getActivePage(doc);
-    const node = selection[0] ? findNode(page.children, selection[0]) : null;
-    return { doc, page, node };
+    return { doc, resolved: resolveExportTarget(doc, selection) };
   };
 
   const exportSvg = async () => {
-    const target = getTarget();
-    if (!target) return;
-    const { svg } = target.node ? await nodeSvg(target.node, 2) : await pageSvg(target.page, 2);
-    downloadText(`${slugify(target.node?.name ?? target.doc.name)}.svg`, svg, "image/svg+xml");
+    const ctx = getTarget();
+    if (!ctx || busy) return;
+    setBusy(true);
+    try {
+      const artifact = await createExportArtifact(ctx.resolved.target, { scale: 2, format: "SVG" });
+      downloadBlob(artifact.filename, artifact.blob);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const exportPng = async () => {
-    const target = getTarget();
-    if (!target || busy) return;
+    const ctx = getTarget();
+    if (!ctx || busy) return;
     setBusy(true);
     try {
-      const { svg } = target.node ? await nodeSvg(target.node, 2) : await pageSvg(target.page, 2);
-      const { dataUrl } = await rasterizeSvg(svg);
-      downloadDataUrl(`${slugify(target.node?.name ?? target.doc.name)}.png`, dataUrl);
+      const artifact = await createExportArtifact(ctx.resolved.target, { scale: 2, format: "PNG" });
+      downloadBlob(artifact.filename, artifact.blob);
     } catch (error) {
       console.error(error);
     } finally {
@@ -394,8 +399,8 @@ function ExportButtons() {
   };
 
   const exportJson = () => {
-    const target = getTarget();
-    if (target) exportDocumentJson(target.doc);
+    const ctx = getTarget();
+    if (ctx) exportDocumentJson(ctx.doc);
   };
 
   const buttonClass =
@@ -403,7 +408,7 @@ function ExportButtons() {
 
   return (
     <div className="flex items-center gap-0.5">
-      <button onClick={() => void exportSvg()} title="Als SVG exportieren" className={buttonClass}>
+      <button onClick={() => void exportSvg()} disabled={busy} title="Als SVG exportieren" className={buttonClass}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M4 4h6l3 4 3-4h4" />
           <path d="M4 20h6l3-4 3 4h4" />
