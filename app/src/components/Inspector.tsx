@@ -215,6 +215,7 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
   const doc = useEditor((s) => s.doc);
   const deleteSelected = useEditor((s) => s.deleteSelected);
   const duplicateSelected = useEditor((s) => s.duplicateSelected);
+  const nudgeSelection = useEditor((s) => s.nudgeSelection);
 
   let bounds: Bounds | null = null;
   if (doc) {
@@ -238,12 +239,29 @@ function MultiInspector({ nodes }: { nodes: SceneNode[] }) {
       </header>
       <div className="space-y-3 p-3">
         {bounds && (
-          <div className="grid grid-cols-2 gap-1.5">
-            <NumberInput label="X" value={bounds.x} onChange={() => {}} />
-            <NumberInput label="Y" value={bounds.y} onChange={() => {}} />
-            <NumberInput label="W" value={bounds.width} onChange={() => {}} />
-            <NumberInput label="H" value={bounds.height} onChange={() => {}} />
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-1.5">
+              <NumberInput
+                label="X"
+                value={bounds.x}
+                onChange={(x) => {
+                  const d = Math.round((x - bounds!.x) * 100) / 100;
+                  if (d) nudgeSelection(d, 0);
+                }}
+              />
+              <NumberInput
+                label="Y"
+                value={bounds.y}
+                onChange={(y) => {
+                  const d = Math.round((y - bounds!.y) * 100) / 100;
+                  if (d) nudgeSelection(0, d);
+                }}
+              />
+            </div>
+            <div className="text-[10px] text-faint" aria-label="Gemeinsame Größe der Auswahl">
+              Auswahl: {Math.round(bounds.width)} × {Math.round(bounds.height)} px
+            </div>
+          </>
         )}
         <div className="flex gap-1.5">
           <button
@@ -276,6 +294,9 @@ function NodeInspector({ node }: { node: SceneNode }) {
   const [cornersOpen, setCornersOpen] = useState(false);
 
   const set = (patch: Record<string, unknown>) => update(node.id, patch);
+  // Freitext-Felder (Name, Bild-URL, Textinhalt, Schriftart) aktualisieren live ohne
+  // eigenen History-Eintrag pro Tastendruck; ein Eintrag entsteht beim Fokussieren.
+  const setSilent = (patch: Record<string, unknown>) => update(node.id, patch, { history: false });
   const uniform = isUniformRadius(node.cornerRadius);
 
   const setPaint = (index: number, paint: Paint) =>
@@ -340,7 +361,9 @@ function NodeInspector({ node }: { node: SceneNode }) {
         <div className="min-w-0 flex-1">
           <input
             value={node.name}
-            onChange={(event) => set({ name: event.target.value })}
+            aria-label="Node-Name"
+            onFocus={() => pushHistory()}
+            onChange={(event) => setSilent({ name: event.target.value })}
             className="w-full bg-transparent text-[12px] font-medium text-text outline-none"
           />
           <div className="text-[10px] text-faint">{node.type}</div>
@@ -404,7 +427,9 @@ function NodeInspector({ node }: { node: SceneNode }) {
           </div>
           <input
             value={node.image.src}
-            onChange={(event) => set({ image: { src: event.target.value } })}
+            aria-label="Bild-URL"
+            onFocus={() => pushHistory()}
+            onChange={(event) => setSilent({ image: { src: event.target.value } })}
             placeholder="/api/assets/… oder https://…"
             className="mt-1.5 h-7 w-full rounded-md border border-line bg-panel-2 px-2 text-[10px] text-muted outline-none focus:border-accent/60"
           />
@@ -536,14 +561,18 @@ function NodeInspector({ node }: { node: SceneNode }) {
         <Section title="Typografie">
           <textarea
             value={node.text.content}
-            onChange={(event) => set({ text: { content: event.target.value } })}
+            aria-label="Textinhalt"
+            onFocus={() => pushHistory()}
+            onChange={(event) => setSilent({ text: { content: event.target.value } })}
             rows={2}
             className="w-full resize-y rounded-md border border-line bg-panel-2 px-2 py-1.5 text-[11px] text-text outline-none focus:border-accent/60"
           />
           <input
             list="openframe-fonts"
             value={node.text.fontFamily}
-            onChange={(event) => set({ text: { fontFamily: event.target.value } })}
+            aria-label="Schriftart"
+            onFocus={() => pushHistory()}
+            onChange={(event) => setSilent({ text: { fontFamily: event.target.value } })}
             className="mt-1.5 h-7 w-full rounded-md border border-line bg-panel-2 px-2 text-[11px] outline-none focus:border-accent/60"
           />
           <datalist id="openframe-fonts">

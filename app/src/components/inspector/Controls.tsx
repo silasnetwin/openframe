@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
@@ -17,11 +17,14 @@ export function Section({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const panelId = useId();
   return (
     <section className="border-b border-line-soft">
       <header className="flex h-8 items-center gap-1 px-3">
         <button
           onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-controls={panelId}
           className="flex flex-1 items-center gap-1 text-[11px] font-semibold text-text/90 transition-colors hover:text-text"
         >
           <ChevronRight className={`h-2.5 w-2.5 text-faint transition-transform ${open ? "rotate-90" : ""}`} />
@@ -29,7 +32,11 @@ export function Section({
         </button>
         {actions}
       </header>
-      {open && <div className="px-3 pb-3">{children}</div>}
+      {open && (
+        <div id={panelId} className="px-3 pb-3">
+          {children}
+        </div>
+      )}
     </section>
   );
 }
@@ -76,6 +83,9 @@ export function NumberInput({
     if (min !== undefined) next = Math.max(min, next);
     if (max !== undefined) next = Math.min(max, next);
     onChange(next);
+    // Angezeigten Draft an den tatsächlichen (ggf. geklemmten) Wert angleichen,
+    // damit Anzeige und Wert nie divergieren (z. B. "0" bei min=1).
+    if (next !== parsed) setDraft(formatNumber(next));
   };
 
   return (
@@ -85,10 +95,12 @@ export function NumberInput({
       {label && <span className="w-3 shrink-0 text-[9px] font-semibold uppercase text-faint">{label}</span>}
       <input
         value={draft}
+        aria-label={label}
         inputMode="decimal"
         step={step}
         onFocus={() => setFocused(true)}
         onBlur={() => {
+          commit(draft);
           setFocused(false);
           setDraft(formatNumber(value));
         }}
@@ -193,11 +205,13 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={`flex rounded-md border border-line bg-panel-2 p-0.5 ${className ?? ""}`}>
+    <div className={`flex rounded-md border border-line bg-panel-2 p-0.5 ${className ?? ""}`} role="group">
       {options.map((option) => (
         <button
           key={option.value}
           title={option.title ?? option.label}
+          aria-label={option.title ?? option.label}
+          aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={`flex h-6 flex-1 items-center justify-center gap-1 rounded px-1 text-[10px] transition-colors ${
             value === option.value ? "bg-panel-3 text-text shadow-sm" : "text-muted hover:text-text"
@@ -243,6 +257,8 @@ export function IconButton({
   return (
     <button
       title={title}
+      aria-label={title}
+      aria-pressed={active}
       onClick={onClick}
       disabled={disabled}
       className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-30 ${
