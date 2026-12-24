@@ -1,5 +1,13 @@
 import type { OpenFrameDocument, ProjectSummary } from "@openframe/shared";
 
+export interface AgentConnection {
+  id: string;
+  role: "agent" | "editor";
+  name: string;
+  projectId: string | null;
+  connectedAt: string;
+}
+
 /** Antwort von GET /api/agent-connect – alles für „Connect to your agent“. */
 export interface AgentConnectInfo {
   mode: "source" | "desktop";
@@ -13,6 +21,8 @@ export interface AgentConnectInfo {
   env: Record<string, string>;
   agentsConnected: number;
   editorsConnected: number;
+  agents: AgentConnection[];
+  editors: AgentConnection[];
   prompt: string;
   snippets: {
     opencode: string;

@@ -10,9 +10,21 @@ import {
 } from "./storage.js";
 
 interface Client {
+  id: string;
   socket: WebSocket;
   role: "editor" | "agent";
   projectId: string | null;
+  /** Anzeigename (Agent: Client-Name aus MCP/Env, Editor: "Editor") */
+  name: string;
+  connectedAt: string;
+}
+
+export interface HubClientInfo {
+  id: string;
+  role: "editor" | "agent";
+  name: string;
+  projectId: string | null;
+  connectedAt: string;
 }
 
 interface Pending {
@@ -36,20 +48,42 @@ export class Hub {
 
   constructor(private log: (message: string) => void = () => {}) {}
 
-  /** Wie viele Editoren/Agenten aktuell verbunden sind (für „Connect Agent“-UI). */
-  stats(): { agentsConnected: number; editorsConnected: number } {
-    let agentsConnected = 0;
-    let editorsConnected = 0;
+  /** Wer ist aktuell verbunden? (für „Connect Agent“-UI, mit Namen + Zeitpunkt) */
+  stats(): {
+    agentsConnected: number;
+    editorsConnected: number;
+    agents: HubClientInfo[];
+    editors: HubClientInfo[];
+  } {
+    const agents: HubClientInfo[] = [];
+    const editors: HubClientInfo[] = [];
     for (const client of this.clients.values()) {
       if (client.socket.readyState !== OPEN) continue;
-      if (client.role === "agent") agentsConnected++;
-      else editorsConnected++;
+      const info: HubClientInfo = {
+        id: client.id,
+        role: client.role,
+        name: client.name,
+        projectId: client.projectId,
+        connectedAt: client.connectedAt,
+      };
+      if (client.role === "agent") agents.push(info);
+      else editors.push(info);
     }
-    return { agentsConnected, editorsConnected };
+    const byTime = (a: HubClientInfo, b: HubClientInfo) => a.connectedAt.localeCompare(b.connectedAt);
+    agents.sort(byTime);
+    editors.sort(byTime);
+    return { agentsConnected: agents.length, editorsConnected: editors.length, agents, editors };
   }
 
-  attach(socket: WebSocket, role: Client["role"], projectId?: string): void {
-    const client: Client = { socket, role, projectId: projectId ?? null };
+  attach(socket: WebSocket, role: Client["role"], projectId?: string, name?: string): void {
+    const client: Client = {
+      id: `${role}-${++this.seq}`,
+      socket,
+      role,
+      projectId: projectId ?? null,
+      name: (name ?? "").trim().slice(0, 80) || (role === "agent" ? "MCP Agent" : "Editor"),
+      connectedAt: new Date().toISOString(),
+    };
     this.clients.set(socket, client);
     this.log(`${role === "editor" ? "Frontend" : "Agent"} verbunden${client.projectId ? ` (Projekt ${client.projectId})` : ""}`);
 
@@ -81,6 +115,9 @@ export class Hub {
 
     if (message.type === "hello") {
       if (typeof message.projectId === "string") client.projectId = message.projectId;
+      if (client.role === "agent" && typeof message.agentName === "string" && message.agentName.trim()) {
+        client.name = message.agentName.trim().slice(0, 80);
+      }
       return;
     }
 

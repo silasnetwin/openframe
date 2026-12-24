@@ -88,6 +88,14 @@ input[type="color"] {
 .titlebar-no-drag {
   -webkit-app-region: no-drag;
 }
+/* Innerhalb einer Drag-Leiste (Toolbar) bleiben Bedienelemente klickbar */
+.titlebar-drag button,
+.titlebar-drag input,
+.titlebar-drag select,
+.titlebar-drag textarea,
+.titlebar-drag a {
+  -webkit-app-region: no-drag;
+}
 
 .fade-in {
   animation: fade-in 120ms ease-out;

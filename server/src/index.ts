@@ -45,7 +45,7 @@ await app.register(websocket);
 
 const hub = new Hub((message) => app.log.info(message));
 
-app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.2.1" }));
+app.get("/api/health", async () => ({ ok: true, name: "OpenFrame", version: "0.2.2" }));
 
 /** Alle Pfade/Snippets/Prompt für „Connect to your agent“ (oben rechts im Editor). */
 app.get("/api/agent-connect", async () => buildAgentConnect(hub.stats()));
@@ -113,7 +113,7 @@ app.post("/api/exports", async (request) => {
 app.get("/ws", { websocket: true }, (socket, request) => {
   const query = request.query as Record<string, string | undefined>;
   const role = query.role === "agent" ? "agent" : "editor";
-  hub.attach(socket, role, query.projectId);
+  hub.attach(socket, role, query.projectId, query.name ?? query.agentName ?? query.agent);
 });
 
 // Gebautes Frontend unter derselben URL ausliefern (npm run build).

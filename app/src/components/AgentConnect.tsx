@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, Copy, PlugZap, RefreshCw, X } from "lucide-react";
+import { Bot, Check, CheckCircle2, Copy, Monitor, PlugZap, RefreshCw, X } from "lucide-react";
 import { api, type AgentConnectInfo } from "../lib/api";
 
 async function copyText(text: string): Promise<boolean> {
@@ -24,7 +24,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function useAgentConnect(open: boolean) {
+function useAgentConnect() {
   const [info, setInfo] = useState<AgentConnectInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,14 +42,24 @@ function useAgentConnect(open: boolean) {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
     void load();
-    // Status (Agent verbunden?) live nachladen, solange das Panel offen ist.
+    // Status ständig aktuell halten – Button UND Panel zeigen Änderungen sofort.
     const t = setInterval(() => void load(), 4000);
     return () => clearInterval(t);
-  }, [open, load]);
+  }, [load]);
 
   return { info, loading, error, load };
+}
+
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diff) || diff < 0) return "";
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "gerade eben verbunden";
+  if (minutes < 60) return `vor ${minutes} Min. verbunden`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `vor ${hours} Std. verbunden`;
+  return `seit ${new Date(iso).toLocaleDateString("de-DE")} verbunden`;
 }
 
 function CopyButton({
@@ -79,7 +89,7 @@ function CopyButton({
       className={
         primary
           ? "flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-accent-strong"
-          : "flex items-center gap-1.5 rounded-md border border-line bg-panel-2 px-2.5 py-1.5 text-[11px] text-muted transition-colors hover:bg-panel-3 hover:text-text"
+          : "titlebar-no-drag flex items-center gap-1.5 rounded-md border border-line bg-panel-2 px-2.5 py-1.5 text-[11px] text-muted transition-colors hover:bg-panel-3 hover:text-text"
       }
     >
       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -96,30 +106,18 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "cli", label: "CLI" },
 ];
 
+function StepBadge({ n }: { n: number }) {
+  return (
+    <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-bold text-white">
+      {n}
+    </span>
+  );
+}
+
 export function AgentConnectButton() {
   const [open, setOpen] = useState(false);
-  const { info, loading, error, load } = useAgentConnect(open);
+  const { info, loading, error, load } = useAgentConnect();
   const [tab, setTab] = useState<Tab>("opencode");
-  const [dotConnected, setDotConnected] = useState(false);
-
-  // Status-Punkt am Button auch ohne geöffnetes Panel aktuell halten.
-  useEffect(() => {
-    let disposed = false;
-    const poll = async () => {
-      try {
-        const data = await api.getAgentConnect();
-        if (!disposed) setDotConnected(data.agentsConnected > 0);
-      } catch {
-        if (!disposed) setDotConnected(false);
-      }
-    };
-    void poll();
-    const t = setInterval(() => void poll(), 5000);
-    return () => {
-      disposed = true;
-      clearInterval(t);
-    };
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -130,7 +128,11 @@ export function AgentConnectButton() {
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const agents = info?.agentsConnected ?? 0;
+  const agents = info?.agents ?? [];
+  const editors = info?.editors ?? [];
+  const connected = agents.length > 0;
+  const agentNames = agents.map((a) => a.name).join(", ");
+
   const snippet =
     info == null
       ? ""
@@ -146,14 +148,22 @@ export function AgentConnectButton() {
     <>
       <button
         onClick={() => setOpen(true)}
-        title="OpenFrame mit deinem KI-Agenten verbinden (Prompt kopieren & einfügen)"
-        className="ml-1 flex h-7 items-center gap-1.5 rounded-md bg-accent-soft px-2.5 text-[11px] font-medium text-accent transition-colors hover:bg-accent hover:text-white"
+        title={
+          connected
+            ? `Agent Connected: ${agentNames} – Änderungen erscheinen live. Klicken für Details.`
+            : "Mit deinem KI-Agenten verbinden: Prompt kopieren & einfügen"
+        }
+        className={`ml-1 flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+          connected
+            ? "bg-success/15 text-success hover:bg-success/25"
+            : "bg-accent-soft text-accent hover:bg-accent hover:text-white"
+        }`}
       >
-        <PlugZap className="h-3.5 w-3.5" />
-        <span className="hidden lg:inline">Connect Agent</span>
+        {connected ? <CheckCircle2 className="h-3.5 w-3.5" /> : <PlugZap className="h-3.5 w-3.5" />}
+        <span className="hidden lg:inline">{connected ? "Agent Connected" : "Connect Agent"}</span>
         <span
-          className={`h-1.5 w-1.5 rounded-full ${dotConnected || agents > 0 ? "bg-success" : "bg-faint"}`}
-          title={dotConnected ? "Agent verbunden" : "Kein Agent verbunden"}
+          className={`h-1.5 w-1.5 rounded-full ${connected ? "animate-pulse bg-success" : "bg-faint"}`}
+          title={connected ? "Agent verbunden" : "Kein Agent verbunden"}
         />
       </button>
 
@@ -192,27 +202,34 @@ export function AgentConnectButton() {
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              {/* Status */}
-              <div className="mb-4 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg border border-line bg-panel-2 px-2 py-2.5">
-                  <div className="text-[12px] font-semibold text-success">Verbunden</div>
-                  <div className="mt-0.5 truncate text-[10px] text-faint">{info?.serverUrl ?? "…"}</div>
-                </div>
-                <div className="rounded-lg border border-line bg-panel-2 px-2 py-2.5">
-                  <div className={`text-[12px] font-semibold ${agents > 0 ? "text-success" : "text-faint"}`}>
-                    {agents > 0 ? `${agents} Agent aktiv` : "Kein Agent"}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-faint">
-                    {info?.mode === "desktop" ? "Desktop-App" : "Dev / Source"}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-line bg-panel-2 px-2 py-2.5">
-                  <div className="text-[12px] font-semibold text-text">{info?.editorsConnected ?? "–"} Editor</div>
-                  <div className="mt-0.5 truncate text-[10px] text-faint" title={info?.mcpEntry}>
-                    MCP-Server bereit
+              {/* Status-Banner */}
+              {connected ? (
+                <div className="mb-4 flex items-start gap-3 rounded-xl border border-success/40 bg-success/10 px-4 py-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-success">
+                      Agent Connected{agentNames ? `: ${agentNames}` : ""}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                      {agents.length === 1 ? "Dein Agent" : `${agents.length} Agenten`} können jetzt live auf dieser
+                      Leinwand bauen – Änderungen erscheinen sofort, ganz ohne Kopieren oder Neustart. Du kannst
+                      direkt loslegen, z.&nbsp;B.: <em>„Baue eine Landingpage in OpenFrame“</em>.
+                    </p>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="mb-4 flex items-start gap-3 rounded-xl border border-line bg-panel-2 px-4 py-3">
+                  <PlugZap className="mt-0.5 h-5 w-5 shrink-0 text-faint" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-text">Noch kein Agent verbunden</p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                      Kopiere den Prompt aus Schritt 1 und füge ihn in deinen Agenten ein (OpenCode, Claude, Codex,
+                      …). Sobald er connected ist, erscheint er hier unten mit Namen – dann steht oben rechts auch{" "}
+                      <span className="font-medium text-success">„Agent Connected“</span>.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {error && !info && (
                 <p className="mb-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-[11px] text-danger">
@@ -221,15 +238,63 @@ export function AgentConnectButton() {
                 </p>
               )}
 
+              {/* Wer ist verbunden? */}
+              <h3 className="mb-2 text-[12px] font-semibold text-text">Wer ist gerade verbunden?</h3>
+              <div className="mb-5 space-y-1.5">
+                {agents.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-line px-3 py-2.5 text-[11px] text-faint">
+                    Aktuell ist kein Agent verbunden.
+                  </p>
+                ) : (
+                  agents.map((agent) => (
+                    <div
+                      key={agent.id}
+                      className="flex items-center gap-2.5 rounded-lg border border-success/30 bg-success/5 px-3 py-2"
+                    >
+                      <span className="relative flex h-2 w-2 shrink-0">
+                        <span className="absolute h-full w-full animate-ping rounded-full bg-success opacity-60" />
+                        <span className="h-2 w-2 rounded-full bg-success" />
+                      </span>
+                      <Bot className="h-4 w-4 shrink-0 text-accent" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[12px] font-medium text-text">{agent.name}</p>
+                        <p className="text-[10px] text-faint">{relativeTime(agent.connectedAt)}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-success">
+                        Connected
+                      </span>
+                    </div>
+                  ))
+                )}
+                {editors.map((editor) => (
+                  <div key={editor.id} className="flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 px-3 py-2">
+                    <Monitor className="h-4 w-4 shrink-0 text-faint" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] text-muted">{editor.name === "Editor" ? "Dieser Editor" : editor.name}</p>
+                      <p className="text-[10px] text-faint">{relativeTime(editor.connectedAt)}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-faint">
+                      Fenster
+                    </span>
+                  </div>
+                ))}
+                {info && (
+                  <p className="pt-0.5 text-[10px] text-faint">
+                    Server: <span className="font-mono">{info.serverUrl}</span> · Modus:{" "}
+                    {info.mode === "desktop" ? "Desktop-App" : "Dev / Source"} · aktualisiert sich automatisch
+                  </p>
+                )}
+              </div>
+
               {/* Schritt 1: Prompt */}
               <h3 className="mb-1.5 text-[12px] font-semibold text-text">
-                <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-bold text-white">1</span>
+                <StepBadge n={1} />
                 Prompt kopieren
               </h3>
               <p className="mb-2 text-[11px] leading-relaxed text-muted">
-                Füge diesen Prompt in OpenCode, Claude, Codex oder einen anderen Agenten ein. Er registriert den
-                OpenFrame-MCP-Server selbst (mit deinen echten Pfaden), prüft die Verbindung mit{" "}
-                <span className="font-mono text-text">list_projects</span> und meldet sich zurück.
+                Füge diesen Prompt in deinen Agenten ein. Er richtet den OpenFrame-MCP-Server selbst ein (mit deinen
+                echten Pfaden), trägt dabei seinen eigenen Namen ein und prüft die Verbindung mit{" "}
+                <span className="font-mono text-text">list_projects</span>.
               </p>
               {info ? (
                 <CopyButton text={info.prompt} label="Connect-Prompt kopieren" primary />
@@ -239,9 +304,20 @@ export function AgentConnectButton() {
                 </div>
               )}
 
-              {/* Schritt 2: Snippets */}
+              {/* Schritt 2: Warten */}
               <h3 className="mb-1.5 mt-5 text-[12px] font-semibold text-text">
-                <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-bold text-white">2</span>
+                <StepBadge n={2} />
+                Einfügen &amp; kurz warten
+              </h3>
+              <p className="text-[11px] leading-relaxed text-muted">
+                Der Agent meldet sich mit der Projektliste zurück. In diesem Panel taucht er dann unter „Wer ist
+                gerade verbunden?“ auf – ganz automatisch, ohne dass du etwas neu laden musst. Falls dein
+                Agent-Client einen Neustart braucht, um neue MCP-Server zu sehen, starte ihn einmal neu.
+              </p>
+
+              {/* Schritt 3: Snippets */}
+              <h3 className="mb-1.5 mt-5 text-[12px] font-semibold text-text">
+                <StepBadge n={3} />
                 Oder selbst eintragen
               </h3>
               <p className="mb-2 text-[11px] text-muted">
@@ -268,18 +344,6 @@ export function AgentConnectButton() {
                 </pre>
               </div>
 
-              {/* Schritt 3: Prüfen */}
-              <h3 className="mb-1.5 mt-5 text-[12px] font-semibold text-text">
-                <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-bold text-white">3</span>
-                Prüfen
-              </h3>
-              <ol className="list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-muted">
-                <li>Agenten-Client neu laden (MCP-Server werden neu erkannt).</li>
-                <li>
-                  Sag dem Agenten z.&nbsp;B.: <em>„Liste meine OpenFrame-Projekte“</em> – grüner Punkt hier oben = verbunden.
-                </li>
-                <li>Änderungen des Agenten erscheinen sofort live auf der Leinwand.</li>
-              </ol>
               {info?.installDir && (
                 <p className="mt-4 truncate font-mono text-[10px] text-faint" title={info.installDir}>
                   Installiert in: {info.installDir}

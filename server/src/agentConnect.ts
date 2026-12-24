@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { existsSync } from "node:fs";
+import type { HubClientInfo } from "./hub.js";
 
 export interface AgentConnectInfo {
   /** "source" = npm-Checkout (tsx), "desktop" = gepackte Desktop-App (gebündeltes mcp.mjs) */
@@ -20,6 +21,9 @@ export interface AgentConnectInfo {
   env: Record<string, string>;
   agentsConnected: number;
   editorsConnected: number;
+  /** Wer genau verbunden ist (Name + Verbindungszeitpunkt) */
+  agents: HubClientInfo[];
+  editors: HubClientInfo[];
   prompt: string;
   snippets: {
     opencode: string;
@@ -36,9 +40,13 @@ function toSlashes(p: string): string {
 export function buildAgentConnect({
   agentsConnected,
   editorsConnected,
+  agents = [],
+  editors = [],
 }: {
   agentsConnected: number;
   editorsConnected: number;
+  agents?: HubClientInfo[];
+  editors?: HubClientInfo[];
 }): AgentConnectInfo {
   const serverUrl = (
     process.env.OPENFRAME_URL ?? `http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? 4321}`
@@ -65,6 +73,8 @@ export function buildAgentConnect({
   const env: Record<string, string> = {
     OPENFRAME_URL: serverUrl,
     OPENFRAME_UI_URL: uiUrl,
+    // Wird angezeigt, sobald der Agent verbunden ist – der Agent soll hier seinen echten Namen eintragen.
+    OPENFRAME_AGENT_NAME: "AI-Agent",
   };
   if (mode === "desktop") env.OPENFRAME_DESKTOP = "1";
 
@@ -136,7 +146,9 @@ export function buildAgentConnect({
     "   Command to run the MCP server:",
     `     ${command} ${args.join(" ")}`,
     `     cwd: ${cwdFwd}`,
-    `     env: OPENFRAME_URL=${serverUrl} OPENFRAME_UI_URL=${uiUrl}${mode === "desktop" ? " OPENFRAME_DESKTOP=1" : ""}`,
+    `     env: OPENFRAME_URL=${serverUrl} OPENFRAME_UI_URL=${uiUrl} OPENFRAME_AGENT_NAME=<your name, e.g. OpenCode, Claude Code or Codex>${mode === "desktop" ? " OPENFRAME_DESKTOP=1" : ""}`,
+    "   IMPORTANT: set OPENFRAME_AGENT_NAME to YOUR real name (not 'AI-Agent'),",
+    "   so OpenFrame can show 'Agent Connected: <your name>' in its Connect panel.",
     "",
     "2. Reload/restart your MCP connections if your client needs it, so the",
     "   `openframe` tools become available to you.",
@@ -177,6 +189,8 @@ export function buildAgentConnect({
     env,
     agentsConnected,
     editorsConnected,
+    agents,
+    editors,
     prompt,
     snippets: { opencode, opencodeCli, claudeDesktop, generic },
   };

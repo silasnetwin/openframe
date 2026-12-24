@@ -128,6 +128,7 @@ class Bridge {
   private connecting: Promise<WebSocket> | null = null;
   private pending = new Map<string, PendingRequest>();
   private seq = 0;
+  private helloName: string | null = null;
 
   private connect(): Promise<WebSocket> {
     if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
@@ -136,7 +137,7 @@ class Bridge {
     this.connecting = (async () => {
       await ensureBackend();
       return new Promise<WebSocket>((resolve, reject) => {
-        const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent`;
+        const url = `${SERVER_URL.replace(/^http/, "ws")}/ws?role=agent&name=${encodeURIComponent(agentDisplayName())}`;
         const ws = new WebSocket(url);
         const timer = setTimeout(() => {
           ws.terminate();
@@ -189,6 +190,12 @@ class Bridge {
 
   async request(request: AgentRequest, timeoutMs = 30_000): Promise<unknown> {
     const ws = await this.connect();
+    // Namen aktuell halten (MCP-Clientname steht evtl. erst nach der ersten Verbindung fest).
+    const name = agentDisplayName();
+    if (name !== this.helloName) {
+      this.helloName = name;
+      ws.send(JSON.stringify({ type: "hello", agentName: name }));
+    }
     const id = `mcp_${++this.seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -207,6 +214,16 @@ class Bridge {
 }
 
 const bridge = new Bridge();
+
+/** Anzeigename dieses Agenten (Env > MCP-Client-Name > Fallback). Wird im Connect-Panel gezeigt. */
+let mcpClientName: string | null = null;
+function agentDisplayName(): string {
+  return (
+    (process.env.OPENFRAME_AGENT_NAME ?? "").trim() ||
+    mcpClientName ||
+    "MCP Agent"
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Projekt-Kontext                                                     */
@@ -400,7 +417,7 @@ function normalizePatch(patch: Record<string, unknown>): Record<string, unknown>
 /* ------------------------------------------------------------------ */
 
 const server = new McpServer(
-  { name: "openframe", version: "0.2.1" },
+  { name: "openframe", version: "0.2.2" },
   {
     instructions:
       "OpenFrame ist ein lokales Design- und Prototyping-Tool. Üblicher Ablauf: list_projects oder create_project, dann get_document, dann create_frame und add_node (oder add_image für Bilder) für Inhalte, schließlich export_frame für SVG/PNG. Das Frontend (npm run dev) sollte geöffnet sein, damit Änderungen live erscheinen und PNG exportiert werden kann. " +
@@ -828,4 +845,19 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[openframe-mcp] MCP-Server bereit (stdio)");
+// Client-Name (z.B. "opencode", "claude-code") fürs Connect-Panel übernehmen, sobald bekannt.
+const refreshClientName = () => {
+  try {
+    const info = (
+      server as unknown as {
+        server?: { getClientVersion?: () => { name?: string; version?: string } | undefined };
+      }
+    ).server?.getClientVersion?.();
+    if (info?.name) mcpClientName = info.version ? `${info.name} ${info.version}` : info.name;
+  } catch {
+    /* Fallback bleibt Env/"MCP Agent" */
+  }
+};
+refreshClientName();
+setInterval(refreshClientName, 3000).unref?.();
+console.error(`[openframe-mcp] MCP-Server bereit (stdio) als "${agentDisplayName()}"`);

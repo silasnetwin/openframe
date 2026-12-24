@@ -105,7 +105,6 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-canvas text-text">
-      <TitleBar />
       <Toolbar />
       <div className="flex min-h-0 flex-1">
         <LeftSidebar />

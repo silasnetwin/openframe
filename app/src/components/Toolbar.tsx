@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Tool } from "@openframe/shared";
 import { findNode, getActivePage } from "@openframe/shared";
 import {
@@ -23,6 +23,8 @@ import { useEditor } from "../store/editor";
 import { downloadDataUrl, downloadText, exportDocumentJson, nodeSvg, pageSvg, rasterizeSvg, slugify } from "../lib/export";
 import { insertImageFiles } from "../lib/imageInsert";
 import { AgentConnectButton } from "./AgentConnect";
+import { WindowControls } from "./TitleBar";
+import { desktopBridge } from "../lib/desktop";
 
 /* ------------------------------------------------------------------ */
 /* Logo                                                                */
@@ -424,8 +426,17 @@ export function Toolbar() {
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
 
+  // In der Desktop-App IST die Toolbar die Titelleiste: Kopfzeile ziehen =
+  // Fenster bewegen, Doppelklick auf freie Fläche = maximieren (s. styles.css).
+  const onHeaderDoubleClick = (e: ReactMouseEvent<HTMLElement>) => {
+    if (e.target === e.currentTarget) desktopBridge()?.toggleMaximize();
+  };
+
   return (
-    <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line bg-panel px-2">
+    <header
+      onDoubleClick={onHeaderDoubleClick}
+      className="titlebar-drag grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line bg-panel px-2"
+    >
       <div className="flex min-w-0 items-center gap-2">
         <Logo />
         <div className="mx-0.5 h-5 w-px bg-line" />
@@ -457,6 +468,7 @@ export function Toolbar() {
         <div className="mx-1 h-5 w-px bg-line" />
         <ExportButtons />
         <AgentConnectButton />
+        <WindowControls />
       </div>
     </header>
   );

@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-editor.png" alt="OpenFrame editor with the OpenFrame Brand icon project" width="100%" />
+  <img src="docs/screenshot-editor.png" alt="OpenFrame editor showing the OpenFrame icon project, designed with the built-in MCP agent" width="100%" />
 </p>
 
 OpenFrame is a slim, local alternative to Figma. It runs entirely on your machine, stores designs as plain JSON files, and ships with a Model Context Protocol (MCP) server so AI agents can create and edit designs live on the canvas.
@@ -94,7 +94,10 @@ No Node.js needed. Download from the [latest GitHub Release](https://github.com/
 - **`OpenFrame-Setup-<version>.exe`** – installer (creates desktop/start-menu shortcuts), or
 - **`OpenFrame-Portable-<version>.exe`** – portable, no installation.
 
-The desktop app starts the local server automatically and opens the editor in its own window.
+The desktop app starts the local server automatically and opens the editor in its own frameless window.
+Its custom titlebar is integrated into the toolbar: drag the header to move the window, double-click to
+maximize, and use the window buttons at the top-right. The **“Connect Agent”** button (top-right) turns into
+**“Agent Connected”** with the agent’s name as soon as an AI agent connects.
 Projects and exports live in `%APPDATA%\OpenFrame\projects` / `%APPDATA%\OpenFrame\exports`.
 
 Build it yourself:
