@@ -13,27 +13,52 @@ const NAMED: Record<string, string> = {
   transparent: "rgba(0,0,0,0)",
 };
 
+const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/;
+
 export function parseColor(input: string): Rgba | null {
   const value = String(input).trim().toLowerCase();
-  const hex = /^#([0-9a-f]{3,8})$/.exec(value);
+  const hex = HEX_RE.exec(value);
   if (hex) {
-    let h = hex[1]!;
-    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
-    if (h.length === 6 || h.length === 8) {
+    const h = hex[1]!;
+    if (h.length === 3) {
+      return {
+        r: parseInt(h[0]! + h[0]!, 16),
+        g: parseInt(h[1]! + h[1]!, 16),
+        b: parseInt(h[2]! + h[2]!, 16),
+        a: 1,
+      };
+    }
+    if (h.length === 4) {
+      // #rgba: je Kanal ein Hex-Ziffer
+      return {
+        r: parseInt(h[0]! + h[0]!, 16),
+        g: parseInt(h[1]! + h[1]!, 16),
+        b: parseInt(h[2]! + h[2]!, 16),
+        a: parseInt(h[3]!, 16) / 15,
+      };
+    }
+    if (h.length === 6) {
       return {
         r: parseInt(h.slice(0, 2), 16),
         g: parseInt(h.slice(2, 4), 16),
         b: parseInt(h.slice(4, 6), 16),
-        a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+        a: 1,
       };
     }
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: parseInt(h.slice(6, 8), 16) / 255,
+    };
   }
   const rgb = /^rgba?\(([^)]+)\)$/.exec(value);
   if (rgb) {
     const parts = rgb[1]!.split(",").map((part) => parseFloat(part.trim()));
-    if (parts.length >= 3 && parts.slice(0, 3).every((n) => Number.isFinite(n))) {
-      return { r: parts[0]!, g: parts[1]!, b: parts[2]!, a: parts[3] ?? 1 };
-    }
+    if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+    const a = parts.length >= 4 ? parts[3]! : 1;
+    if (!Number.isFinite(a)) return null;
+    return { r: parts[0]!, g: parts[1]!, b: parts[2]!, a: Math.max(0, Math.min(1, a)) };
   }
   const named = NAMED[value];
   return named ? parseColor(named) : null;
