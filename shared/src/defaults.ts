@@ -161,9 +161,6 @@ export function createNode(
     node.children = overrides.children ?? [];
     node.autoLayout = overrides.autoLayout ?? { ...DEFAULT_AUTO_LAYOUT };
   }
-  if (overrides.text && type !== "text") {
-    node.text = { ...DEFAULT_TEXT, ...overrides.text };
-  }
   if (type === "image") {
     node.image = { src: "", fit: "cover", ...(overrides.image ?? {}) };
   }

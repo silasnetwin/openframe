@@ -10,6 +10,19 @@ function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
 
+/** Normalisiert boolean-artige Eingaben (auch Strings wie "false"/"true"). */
+function toBool(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (v === "true" || v === "1" || v === "yes") return true;
+    if (v === "false" || v === "0" || v === "no") return false;
+  }
+  return Boolean(value);
+}
+
+const NODE_TYPES: ReadonlySet<string> = new Set(["frame", "group", "rectangle", "ellipse", "text", "vector", "image"]);
+
 export function normalizeGradientStops(input: unknown): GradientStop[] {
   const fallback: GradientStop[] = [
     { position: 0, color: "rgba(167,139,250,0.9)" },
@@ -138,6 +151,12 @@ export interface NodeInput {
 export function nodeFromInput(input: NodeInput): SceneNode {
   const isCard = input.type === "card";
   const rawType = input.type ?? "rectangle";
+  if (rawType !== "card" && !NODE_TYPES.has(rawType)) {
+    throw new Error(`Unbekannter Node-Typ: ${String(rawType)}`);
+  }
+  if (input.text !== undefined && rawType !== "text") {
+    throw new Error("text ist nur fuer Text-Nodes erlaubt");
+  }
   const type: SceneNode["type"] = rawType === "card" ? "rectangle" : rawType;
 
   const overrides: Partial<SceneNode> = {};
@@ -148,8 +167,8 @@ export function nodeFromInput(input: NodeInput): SceneNode {
   if (input.height !== undefined) overrides.height = Math.max(1, num(input.height, 100));
   if (input.rotation !== undefined) overrides.rotation = num(input.rotation, 0);
   if (input.opacity !== undefined) overrides.opacity = clamp01(num(input.opacity, 1));
-  if (input.visible !== undefined) overrides.visible = input.visible;
-  if (input.locked !== undefined) overrides.locked = input.locked;
+  if (input.visible !== undefined) overrides.visible = toBool(input.visible);
+  if (input.locked !== undefined) overrides.locked = toBool(input.locked);
   if (input.clipsContent !== undefined) overrides.clipsContent = input.clipsContent;
 
   let fills: Paint[] | undefined;
