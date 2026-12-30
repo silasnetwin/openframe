@@ -209,6 +209,16 @@ await call("delete_page", { projectId: temp.projectId, pageId: tempPage.pageId }
 await call("delete_project", { projectId: tempCopy.projectId });
 await call("delete_project", { projectId: temp.projectId });
 
+// import_project (#152): bestehendes Dokument als JSON importieren → neue ID
+const sourceDoc = (await call("get_document", { projectId })) as { document: { id: string } } | null;
+if (sourceDoc?.document) {
+  const imported = (await call("import_project", { document: sourceDoc.document })) as { projectId: string } | null;
+  if (!imported?.projectId || imported.projectId === projectId) {
+    throw new Error("import_project hat keine neue Projekt-ID geliefert");
+  }
+  await call("delete_project", { projectId: imported.projectId });
+}
+
 /* ------------------------------------------------------------------ */
 /* Negativfälle (#57): Fehler müssen als lesbares isError-Ergebnis     */
 /* zurückkommen – keine Exceptions/Stacks, keine stillen Erfolge.     */

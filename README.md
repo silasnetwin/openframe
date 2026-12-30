@@ -47,7 +47,7 @@ Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official 
 - Export as SVG, PNG (2×) or JSON.
 
 ### 🤖 AI-Native MCP Server
-- Built-in MCP server over stdio (`server/src/mcp.ts`) with 23 design tools.
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 24 design tools.
 - Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
 - Works headless too: without the editor, the server applies changes directly to the project file.
 - Export frames as high-resolution SVG or PNG straight from the agent.
@@ -245,6 +245,7 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `rename_project` | Rename a project |
 | `duplicate_project` | Duplicate a project |
 | `delete_project` | Move a project to the trash (restorable for 30 days, see below) |
+| `import_project` | Import a `.openframe.json` from a local file path or a JSON object (new ID, collision-safe) |
 | `export_frame` | Export a frame as SVG or high-resolution PNG to `./exports` |
 
 ### Example prompt

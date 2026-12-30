@@ -36,7 +36,7 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - Deep document validation in `assertDocument` with node/field-specific errors (#68)
 - Trash for deleted projects: soft-delete, restore, permanent delete, 30-day retention (#54)
 - Desktop log file (`%APPDATA%\OpenFrame\logs\openframe.log`) incl. crash handlers and server output (#46)
-- Six more MCP tools (23 total): `list_pages`, `rename_node`, `duplicate_node`, `duplicate_page`, `move_node`, `reorder_node` (front/back) (#137, #140, #145, #147, #163, #171)
+- Seven more MCP tools (24 total): `list_pages`, `rename_node`, `duplicate_node`, `duplicate_page`, `move_node`, `reorder_node` (front/back), `import_project` (#137, #140, #145, #147, #152, #163, #171)
 - Standard zoom shortcuts Ctrl/Cmd + `+`/`-`/`0` (plus numpad); browser zoom suppressed while focused on the app (#84)
 - Security response headers for all routes: CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (#79)
 - Graceful shutdown on SIGINT/SIGTERM: in-flight requests/writes drain, forced exit after 8 s (#77, #185)

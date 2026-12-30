@@ -862,6 +862,41 @@ server.registerTool(
 );
 
 server.registerTool(
+  "import_project",
+  {
+    title: "Projekt aus JSON importieren",
+    description:
+      "Importiert ein OpenFrame-Dokument (.openframe.json) – entweder aus einer lokalen Datei (path) oder als JSON-Objekt (document). " +
+      "Der Import vergibt eine neue Projekt-ID und kennzeichnet Namens-Kollisionen mit „(importiert)“. Entspricht dem Projektmenü-Import bzw. POST /api/projects/import.",
+    inputSchema: {
+      path: z.string().optional().describe("Absoluter oder relativ zum Server-Prozess aufgelöster Pfad zu einer .openframe.json-Datei"),
+      document: z.record(z.string(), z.unknown()).optional().describe("Bereits eingelesenes Dokument-Objekt (Alternative zu path)"),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      let doc: unknown = args.document;
+      if (!doc && args.path) {
+        const file = path.resolve(args.path);
+        const raw = await fs.readFile(file, "utf8");
+        doc = JSON.parse(raw);
+      }
+      if (!doc) throw new Error("Bitte entweder `path` (Datei) oder `document` (JSON-Objekt) angeben.");
+      const response = await fetch(`${SERVER_URL}/api/projects/import`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(doc),
+      });
+      if (!response.ok) {
+        throw new Error(`Import fehlgeschlagen (${response.status}): ${await response.text()}`);
+      }
+      const imported = (await response.json()) as OpenFrameDocument;
+      activeProjectId = imported.id;
+      return { projectId: imported.id, name: imported.name, createdAt: imported.createdAt, projectUrl: projectUrl(imported.id) };
+    }),
+);
+
+server.registerTool(
   "rename_page",
   {
     title: "Seite umbenennen",
