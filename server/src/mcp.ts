@@ -711,11 +711,20 @@ server.registerTool(
         if (!args.name) filename = path.basename(resolved);
       }
 
-      const response = await fetch(`${SERVER_URL}/api/assets`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ filename, data: buffer.toString("base64") }),
-      });
+      // Upload-Timeout, damit ein hängender Server den MCP-Call nicht ewig blockiert (#70).
+      const uploadController = new AbortController();
+      const uploadTimer = setTimeout(() => uploadController.abort(), 20_000);
+      let response: Response;
+      try {
+        response = await fetch(`${SERVER_URL}/api/assets`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ filename, data: buffer.toString("base64") }),
+          signal: uploadController.signal,
+        });
+      } finally {
+        clearTimeout(uploadTimer);
+      }
       if (!response.ok) {
         throw new Error(`Asset-Upload fehlgeschlagen (${response.status}): ${await response.text()}`);
       }

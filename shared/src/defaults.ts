@@ -161,9 +161,8 @@ export function createNode(
     node.children = overrides.children ?? [];
     node.autoLayout = overrides.autoLayout ?? { ...DEFAULT_AUTO_LAYOUT };
   }
-  if (overrides.text && type !== "text") {
-    node.text = { ...DEFAULT_TEXT, ...overrides.text };
-  }
+  // Text-Props gibt es nur bei echten Text-Nodes; bei anderen Typen werden sie
+  // nicht stillschweigend gesetzt (Konsistenz mit nodeFromInput-Validierung).
   if (type === "image") {
     node.image = { src: "", fit: "cover", ...(overrides.image ?? {}) };
   }
