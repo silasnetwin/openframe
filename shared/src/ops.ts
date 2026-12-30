@@ -298,6 +298,10 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
       if (next.pages.some((p) => p.id === op.pageId)) next.activePageId = op.pageId;
       break;
     }
+
+    default:
+      // Unbekannte Ops (z. B. aus älteren/fehlerhaften Clients) nicht stillschweigend schlucken.
+      throw new Error(`Unbekannte Operation: ${String((op as { op?: unknown }).op)}`);
   }
 
   // Auto-Layout: betroffene Frames sofort neu anordnen (Teil dieser Operation, #12).

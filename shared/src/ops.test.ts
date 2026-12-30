@@ -144,3 +144,33 @@ describe("ops", () => {
     expect(() => applyOp(back, { op: "delete_page", pageId: back.pages[0]!.id })).toThrow(/letzte Seite/);
   });
 });
+
+describe("ops validation (#70)", () => {
+  it("wirft bei unbekannten Operationen", () => {
+    const doc = createDocument("T");
+    expect(() => applyOp(doc, { op: "frobnicate" } as never)).toThrow(/Unbekannte Operation/);
+  });
+
+  it("lehnt update_node-Patches mit nicht erlaubten Schlüsseln ab", () => {
+    const doc = createDocument("T");
+    const node = createNode("rectangle", { name: "Box" });
+    const withNode = applyOps(doc, [{ op: "add_node", node, parentId: null }]);
+    // Struktur-Schlüssel wie id/children dürfen nicht per Patch überschrieben werden.
+    expect(() =>
+      applyOp(withNode, { op: "update_node", nodeId: node.id, patch: { id: "gehackt" } }),
+    ).toThrow(/Patch-Schlüssel nicht erlaubt/);
+    expect(() =>
+      applyOp(withNode, { op: "update_node", nodeId: node.id, patch: { children: [] } }),
+    ).toThrow(/Patch-Schlüssel nicht erlaubt/);
+    // Erlaubte Schlüssel funktionieren weiterhin.
+    expect(() => applyOp(withNode, { op: "update_node", nodeId: node.id, patch: { x: 5, name: "Neu" } })).not.toThrow();
+  });
+
+  it("lehnt add_node mit unbekannter pageId ab", () => {
+    const doc = createDocument("T");
+    const node = createNode("rectangle", { name: "Box" });
+    expect(() =>
+      applyOp(doc, { op: "add_node", node, parentId: null, pageId: "seite-gibt-es-nicht" }),
+    ).toThrow(/Seite .* nicht gefunden/);
+  });
+});

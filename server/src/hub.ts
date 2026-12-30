@@ -100,6 +100,14 @@ export class Hub {
     });
     socket.on("close", () => {
       this.clients.delete(socket);
+      // Ausstehende Forward-Requests an diesen Socket sofort ablehnen, statt bis zum Timeout zu hängen.
+      for (const [id, pending] of this.pending) {
+        if (pending.client === socket) {
+          clearTimeout(pending.timer);
+          this.pending.delete(id);
+          pending.reject(new Error("Die Verbindung zum OpenFrame-Frontend wurde getrennt."));
+        }
+      }
       this.log(`${role === "editor" ? "Frontend" : "Agent"} getrennt`);
     });
     socket.on("error", () => {
@@ -205,7 +213,7 @@ export class Hub {
         this.pending.delete(id);
         reject(new Error("Zeitüberschreitung: Das OpenFrame-Frontend hat nicht geantwortet."));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, client: client.socket });
       this.send(client.socket, { type: "request", id, request });
     });
   }
