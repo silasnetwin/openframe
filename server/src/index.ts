@@ -49,11 +49,34 @@ const app = Fastify({
 await app.register(cors, { origin: corsOrigin });
 await app.register(websocket);
 
-// CORS allein verhindert serverseitig keine Ausführung (nur das Lesen der
-// Antwort im Browser) – fremde Browser-Originen daher hart abweisen (#5).
+// Sicherheits-Header für alle Antworten (#79). Die App ist ein lokales Tool;
+// die CSP erlaubt neben 'self' data:/blob:-Medien, Inline-Styles (React style-
+// Attribute) sowie WS-Verbindungen zum lokalen Server.
+const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "SAMEORIGIN",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "content-security-policy": [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:*",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+  ].join("; "),
+};
+
 app.addHook("onRequest", async (request, reply) => {
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) reply.header(key, value);
   const url = request.url.split("?")[0] ?? "";
   if (!(url.startsWith("/api") || url === "/ws")) return;
+  // CORS allein verhindert serverseitig keine Ausführung (nur das Lesen der
+  // Antwort im Browser) – fremde Browser-Originen daher hart abweisen (#5).
   if (!isAllowedOrigin(request.headers.origin)) {
     request.log.warn(`[security] Origin ${request.headers.origin} für ${url} abgelehnt`);
     await reply.status(403).send({ error: "Origin ist für die lokale OpenFrame-API nicht zugelassen" });
@@ -182,3 +205,30 @@ app.setErrorHandler((error, request, reply) => {
 
 await app.listen({ port: PORT, host: HOST });
 app.log.info(`OpenFrame-Server läuft auf http://${HOST}:${PORT}`);
+
+/* ------------------------------------------------------------------ */
+/* Graceful Shutdown (#77/#185): SIGINT/SIGTERM fahren den Server      */
+/* geordnet herunter – laufende Requests/Schreibvorgänge dürfen        */
+/* abschließen; nach 8 s wird erzwungen beendet.                       */
+/* ------------------------------------------------------------------ */
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info(`${signal} empfangen – OpenFrame-Server wird geordnet beendet …`);
+  const force = setTimeout(() => {
+    app.log.error("Erzwungenes Beenden nach Timeout (laufende Vorgänge zu lange offen).");
+    process.exit(1);
+  }, 8_000);
+  force.unref();
+  try {
+    await app.close();
+    app.log.info("Server sauber beendet.");
+    process.exit(0);
+  } catch (error) {
+    app.log.error({ err: error }, "Fehler beim Herunterfahren");
+    process.exit(1);
+  }
+}
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));

@@ -18,6 +18,15 @@ interface SelectionEntry {
   path: SceneNode[];
 }
 
+/** Zwischenablage-Eintrag: Node plus ID seines Elternknotens (null = Seitenebene), damit Paste die Struktur erhält. */
+export interface ClipboardEntry {
+  node: SceneNode;
+  parentId: string | null;
+}
+
+/** Einheitlicher Versatz für Duplikate/Einfügen. */
+const CLONE_OFFSET = 24;
+
 interface Viewport {
   x: number;
   y: number;
@@ -46,8 +55,8 @@ interface EditorState {
   focusNodeId: string | null;
   /** Größe des Canvas-Viewports in CSS-Pixeln (für Einfüge-Positionen). */
   viewportSize: { width: number; height: number };
-  /** Interner Node-Zwischenablage-Speicher für Strg+C/Strg+V. */
-  clipboard: SceneNode[];
+  /** Interner Node-Zwischenablage-Speicher für Strg+C/Strg+V (inkl. ursprünglichem Elternknoten). */
+  clipboard: ClipboardEntry[];
   past: OpenFrameDocument[];
   future: OpenFrameDocument[];
   /** Aktuelles Rechtsklick-Menü (Canvas oder Ebenen-Baum). */
@@ -557,19 +566,25 @@ export const useEditor = create<EditorState>((set, get) => ({
   copySelected: () => {
     const { doc, selection } = get();
     if (!doc || !selection.length) return;
-    const page = getActivePage(doc);
-    const nodes = selection
-      .map((id) => findNode(page.children, id))
-      .filter((node): node is SceneNode => node !== null);
-    if (nodes.length) set({ clipboard: structuredClone(nodes) });
+    // Nur Top-Level-Auswahl kopieren: Kinder kopierter Frames hängen bereits im geklonten Teilbaum.
+    const entries: ClipboardEntry[] = topLevelSelection(doc, selection).map(({ node, path }) => ({
+      node: structuredClone(node),
+      parentId: path.length > 1 ? path[path.length - 2]!.id : null,
+    }));
+    if (entries.length) set({ clipboard: entries });
   },
 
   pasteClipboard: () => {
-    const { clipboard } = get();
-    if (!clipboard.length) return;
-    const copies = clipboard.map((node) => cloneNode(node, 24));
-    get().commit((doc) => applyOps(doc, copies.map((node) => ({ op: "add_node", node, parentId: null }))));
-    set({ selection: copies.map((node) => node.id) });
+    const { clipboard, doc } = get();
+    if (!clipboard.length || !doc) return;
+    const page = getActivePage(doc);
+    const copies = clipboard.map((entry) => ({
+      node: cloneNode(entry.node, CLONE_OFFSET),
+      // Elternstruktur erhalten, falls der Elternknoten noch existiert.
+      parentId: entry.parentId && findNode(page.children, entry.parentId) ? entry.parentId : null,
+    }));
+    get().commit((d) => applyOps(d, copies.map((copy) => ({ op: "add_node", node: copy.node, parentId: copy.parentId }))));
+    set({ selection: copies.map((copy) => copy.node.id) });
   },
   openContextMenu: (menu) => set({ contextMenu: menu }),
   closeContextMenu: () => {
@@ -835,12 +850,16 @@ export const useEditor = create<EditorState>((set, get) => ({
   duplicateSelected: () => {
     const { doc, selection } = get();
     if (!doc || !selection.length) return;
-    const page = getActivePage(doc);
-    const originals = selection.map((id) => findNode(page.children, id)).filter((n): n is SceneNode => n !== null);
-    if (!originals.length) return;
-    const copies = originals.map((node) => cloneNode(node, 16));
-    get().commit((d) => applyOps(d, copies.map((node) => ({ op: "add_node", node, parentId: null }))));
-    set({ selection: copies.map((c) => c.id) });
+    // Top-Level-Auswahl duplizieren (verhindert doppelte Kinder bei verschachtelter Auswahl),
+    // Parent beibehalten, damit Duplikate nicht alle auf die Seitenwurzel wandern.
+    const entries = topLevelSelection(doc, selection);
+    if (!entries.length) return;
+    const copies = entries.map(({ node, path }) => ({
+      node: cloneNode(node, CLONE_OFFSET),
+      parentId: path.length > 1 ? path[path.length - 2]!.id : null,
+    }));
+    get().commit((d) => applyOps(d, copies.map((copy) => ({ op: "add_node", node: copy.node, parentId: copy.parentId }))));
+    set({ selection: copies.map((copy) => copy.node.id) });
   },
 
   nudgeSelection: (dx, dy) => {

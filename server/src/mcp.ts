@@ -15,9 +15,15 @@ import { promises as fs } from "node:fs";
 import { spawn } from "node:child_process";
 import { APP_VERSION } from "./version.js";
 import {
+  cloneNode,
   contrastingTextColor,
+  countNodes,
   createFrame,
+  createId,
   createPage,
+  findNode,
+  findPageContaining,
+  findParent,
   getActivePage,
   nodeFromInput,
   normalizeEffect,
@@ -26,6 +32,7 @@ import {
   type AgentRequest,
   type NodeInput,
   type OpenFrameDocument,
+  type Page,
   type Paint,
   type SceneNode,
 } from "@openframe/shared";
@@ -885,6 +892,180 @@ server.registerTool(
       const projectId = await resolveProject(args.projectId);
       await bridge.request({ kind: "apply_ops", projectId, ops: [{ op: "delete_page", pageId: args.pageId }] });
       return { projectId, deletedPageId: args.pageId, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "list_pages",
+  {
+    title: "Seiten auflisten",
+    description: "Listet alle Seiten eines Projekts mit Seiten-ID, Name, Node-Anzahl und Aktiv-Status.",
+    inputSchema: { projectId: projectIdSchema },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      const pages = document.pages.map((page) => ({
+        pageId: page.id,
+        name: page.name,
+        nodeCount: countNodes(page.children),
+        active: page.id === document.activePageId,
+      }));
+      return { projectId, activePageId: document.activePageId, pages, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "rename_node",
+  {
+    title: "Node umbenennen",
+    description: "Benennt eine einzelne Node um, ohne sie zu löschen oder neu anzulegen.",
+    inputSchema: { projectId: projectIdSchema, nodeId: z.string(), name: z.string().min(1) },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "update_node", nodeId: args.nodeId, patch: { name: args.name } }],
+      });
+      return { projectId, nodeId: args.nodeId, name: args.name, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "move_node",
+  {
+    title: "Node verschieben / umgruppieren",
+    description:
+      "Verschiebt eine Node an eine andere Position innerhalb ihres Parents oder in einen anderen Parent (auch seitenübergreifend). " +
+      "parentId weglassen = nur Reihenfolge ändern; parentId=null = an die Seitenwurzel; index = Einfügeposition (ohne Angabe: ans Ende).",
+    inputSchema: {
+      projectId: projectIdSchema,
+      nodeId: z.string(),
+      parentId: z.string().nullable().optional(),
+      index: z.number().int().min(0).optional(),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [
+          {
+            op: "move_node",
+            nodeId: args.nodeId,
+            ...(args.parentId !== undefined ? { parentId: args.parentId } : {}),
+            ...(args.index !== undefined ? { index: args.index } : {}),
+          },
+        ],
+      });
+      return { projectId, nodeId: args.nodeId, parentId: args.parentId ?? "unverändert", index: args.index ?? "Ende", projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "reorder_node",
+  {
+    title: "Node in Stapelreihenfolge anordnen",
+    description:
+      "Bringt eine Node ganz nach vorne (front = oberste/letzte Position im Parent) oder ganz nach hinten (back = unterste/erste Position). " +
+      "Für feinere Positionen move_node mit index nutzen.",
+    inputSchema: {
+      projectId: projectIdSchema,
+      nodeId: z.string(),
+      position: z.enum(["front", "back"]).describe("front = nach ganz vorne/oben, back = nach ganz hinten/unten"),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      const page = findPageContaining(document, args.nodeId);
+      if (!page) throw new Error(`Node ${args.nodeId} nicht gefunden`);
+      const parent = findParent(page.children, args.nodeId);
+      const list = parent ? parent.children! : page.children;
+      // front = Ende der Kinderliste (wird zuletzt/oben gerendert), back = Index 0.
+      const index = args.position === "front" ? list.length : 0;
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "move_node", nodeId: args.nodeId, index }],
+      });
+      return { projectId, nodeId: args.nodeId, position: args.position, index, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
+  "duplicate_node",
+  {
+    title: "Node duplizieren",
+    description:
+      "Dupliziert eine Node inklusive aller Kinder mit neuen IDs. Das Duplikat liegt im selben Parent, um 24 px versetzt. " +
+      "Funktioniert für Frames, Gruppen und einfache Nodes.",
+    inputSchema: { projectId: projectIdSchema, nodeId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      const page = findPageContaining(document, args.nodeId);
+      if (!page) throw new Error(`Node ${args.nodeId} nicht gefunden`);
+      const source = findNode(page.children, args.nodeId);
+      if (!source) throw new Error(`Node ${args.nodeId} nicht gefunden`);
+      const parent = findParent(page.children, args.nodeId);
+      const copy = cloneNode(source, 24);
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "add_node", node: copy, parentId: parent?.id ?? null, pageId: page.id }],
+      });
+      return {
+        projectId,
+        originalNodeId: args.nodeId,
+        nodeId: copy.id,
+        parentId: parent?.id ?? null,
+        projectUrl: projectUrl(projectId),
+      };
+    }),
+);
+
+server.registerTool(
+  "duplicate_page",
+  {
+    title: "Seite duplizieren",
+    description: "Dupliziert eine Seite inklusive aller Nodes mit neuen IDs und hängt „Kopie“ an den Namen.",
+    inputSchema: { projectId: projectIdSchema, pageId: z.string() },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      const { document } = (await bridge.request({ kind: "get_document", projectId })) as {
+        document: OpenFrameDocument;
+      };
+      const source = document.pages.find((p) => p.id === args.pageId);
+      if (!source) throw new Error(`Seite ${args.pageId} nicht gefunden`);
+      const copy: Page = {
+        id: createId("page"),
+        name: `${source.name} Kopie`,
+        children: source.children.map((child) => cloneNode(child, 0)),
+      };
+      await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [{ op: "add_page", page: copy }],
+      });
+      return { projectId, originalPageId: args.pageId, pageId: copy.id, name: copy.name, projectUrl: projectUrl(projectId) };
     }),
 );
 

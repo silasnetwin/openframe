@@ -62,6 +62,60 @@ describe("render snapshot", () => {
   });
 });
 
+describe("render text wrapping", () => {
+  it("bricht überlange Einzelwörter zeichenweise um, statt sie überlaufen zu lassen", () => {
+    const text = createNode("text", {
+      name: "Long",
+      x: 0,
+      y: 0,
+      width: 60,
+      height: 200,
+      text: { ...DEFAULT_TEXT, content: "Supercalifragilisticexpialidocious", fontSize: 14 },
+    });
+    const { svg } = renderNodeSvg(text, { scale: 1 });
+    const tspanCount = (svg.match(/<tspan/g) ?? []).length;
+    expect(tspanCount).toBeGreaterThan(1);
+    // Keine Zeile darf das komplette Wort unverändert enthalten.
+    expect(svg).not.toContain("Supercalifragilisticexpialidocious");
+  });
+
+  it("bricht normale Wörter weiterhin an Leerzeichen um", () => {
+    const text = createNode("text", {
+      name: "Wrap",
+      x: 0,
+      y: 0,
+      width: 80,
+      height: 200,
+      text: { ...DEFAULT_TEXT, content: "kurze Wörter hier", fontSize: 14 },
+    });
+    const { svg } = renderNodeSvg(text, { scale: 1 });
+    expect((svg.match(/<tspan/g) ?? []).length).toBeGreaterThan(1);
+  });
+});
+
+describe("render effects", () => {
+  it("rendert Inner-Shadow als echten inneren Schatten (out-Maske, Schatten über Quelle)", () => {
+    const rect = createNode("rectangle", {
+      name: "Inner",
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 120,
+      fills: [{ type: "solid", color: "#7c6cf0" }],
+      effects: [{ id: "fx-in", type: "inner-shadow", visible: true, color: "rgba(0,0,0,0.5)", x: 0, y: 6, blur: 16 }],
+    });
+    const { svg } = renderNodeSvg(rect, { scale: 1 });
+    // Die weiche Kante wird per `out` aus der Original-Alpha minus versetzter Blur-Maske geschnitten.
+    expect(svg).toContain('operator="out"');
+    // Schatten muss NACH der Quelle gemerged werden (sonst verdeckt die opake Füllung ihn).
+    const merge = /<feMerge[^>]*>([\s\S]*?)<\/feMerge>/.exec(svg)?.[1] ?? "";
+    const sourceAt = merge.indexOf('in="SourceGraphic"');
+    const shadowAt = merge.indexOf('in="is0"');
+    expect(sourceAt).toBeGreaterThanOrEqual(0);
+    expect(shadowAt).toBeGreaterThan(sourceAt);
+  });
+});
+
 describe("normalize", () => {
   it("normalizes loose paint input and builds nodes from input", () => {
     expect(normalizePaint("#ff0000")).toEqual({ type: "solid", color: "#ff0000" });

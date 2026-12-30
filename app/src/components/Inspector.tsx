@@ -389,6 +389,7 @@ function NodeInspector({ node }: { node: SceneNode }) {
         <div className="min-w-0 flex-1">
           <input
             value={node.name}
+            aria-label="Node-Name"
             onChange={(event) => set({ name: event.target.value })}
             className="w-full bg-transparent text-[12px] font-medium text-text outline-none"
           />
@@ -453,6 +454,7 @@ function NodeInspector({ node }: { node: SceneNode }) {
           </div>
           <input
             value={node.image.src}
+            aria-label="Bild-URL oder Asset-Pfad"
             onChange={(event) => set({ image: { src: event.target.value } })}
             placeholder="/api/assets/… oder https://…"
             className="mt-1.5 h-7 w-full rounded-md border border-line bg-panel-2 px-2 text-[10px] text-muted outline-none focus:border-accent/60"
@@ -585,6 +587,7 @@ function NodeInspector({ node }: { node: SceneNode }) {
         <Section title="Typografie">
           <textarea
             value={node.text.content}
+            aria-label="Textinhalt"
             onChange={(event) => set({ text: { content: event.target.value } })}
             rows={2}
             className="w-full resize-y rounded-md border border-line bg-panel-2 px-2 py-1.5 text-[11px] text-text outline-none focus:border-accent/60"
@@ -592,6 +595,7 @@ function NodeInspector({ node }: { node: SceneNode }) {
           <input
             list="openframe-fonts"
             value={node.text.fontFamily}
+            aria-label="Schriftart"
             onChange={(event) => set({ text: { fontFamily: event.target.value } })}
             className="mt-1.5 h-7 w-full rounded-md border border-line bg-panel-2 px-2 text-[11px] outline-none focus:border-accent/60"
           />

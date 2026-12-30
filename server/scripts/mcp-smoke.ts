@@ -182,6 +182,28 @@ const temp = (await call("create_project", { name: "Smoke Temp" })) as { project
 await call("rename_project", { projectId: temp.projectId, name: "Smoke Temp Renamed" });
 const tempCopy = (await call("duplicate_project", { projectId: temp.projectId })) as { projectId: string };
 const tempPage = (await call("add_page", { projectId: temp.projectId, name: "Smoke Seite" })) as { pageId: string };
+
+// list_pages (#137)
+const pagesResult = (await call("list_pages", { projectId: temp.projectId })) as { pages: Array<{ pageId: string }> } | null;
+if (!pagesResult || !Array.isArray(pagesResult.pages) || pagesResult.pages.length < 2) {
+  throw new Error("list_pages hat nicht mindestens 2 Seiten geliefert");
+}
+
+// Node-Tools: Frame anlegen, umbenennen, duplizieren, anordnen, verschieben (#145/#171/#163/#147)
+const tempFrame = (await call("create_frame", { projectId: temp.projectId, name: "Temp Frame" })) as { frameId: string } | null;
+if (!tempFrame) throw new Error("create_frame im Temp-Projekt fehlgeschlagen");
+await call("rename_node", { projectId: temp.projectId, nodeId: tempFrame.frameId, name: "Temp Frame Renamed" });
+const dupNode = (await call("duplicate_node", { projectId: temp.projectId, nodeId: tempFrame.frameId })) as { nodeId: string } | null;
+if (!dupNode?.nodeId || dupNode.nodeId === tempFrame.frameId) throw new Error("duplicate_node hat keine neue ID geliefert");
+await call("reorder_node", { projectId: temp.projectId, nodeId: tempFrame.frameId, position: "front" });
+await call("reorder_node", { projectId: temp.projectId, nodeId: tempFrame.frameId, position: "back" });
+await call("move_node", { projectId: temp.projectId, nodeId: dupNode.nodeId, index: 0 });
+
+// Seite duplizieren (#140) und wieder löschen
+const dupPage = (await call("duplicate_page", { projectId: temp.projectId, pageId: tempPage.pageId })) as { pageId: string } | null;
+if (!dupPage?.pageId || dupPage.pageId === tempPage.pageId) throw new Error("duplicate_page hat keine neue Seiten-ID geliefert");
+await call("delete_page", { projectId: temp.projectId, pageId: dupPage.pageId });
+
 await call("rename_page", { projectId: temp.projectId, pageId: tempPage.pageId, name: "Umbenannte Seite" });
 await call("delete_page", { projectId: temp.projectId, pageId: tempPage.pageId });
 await call("delete_project", { projectId: tempCopy.projectId });

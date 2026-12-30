@@ -36,6 +36,23 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - Deep document validation in `assertDocument` with node/field-specific errors (#68)
 - Trash for deleted projects: soft-delete, restore, permanent delete, 30-day retention (#54)
 - Desktop log file (`%APPDATA%\OpenFrame\logs\openframe.log`) incl. crash handlers and server output (#46)
+- Six more MCP tools (23 total): `list_pages`, `rename_node`, `duplicate_node`, `duplicate_page`, `move_node`, `reorder_node` (front/back) (#137, #140, #145, #147, #163, #171)
+- Standard zoom shortcuts Ctrl/Cmd + `+`/`-`/`0` (plus numpad); browser zoom suppressed while focused on the app (#84)
+- Security response headers for all routes: CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (#79)
+- Graceful shutdown on SIGINT/SIGTERM: in-flight requests/writes drain, forced exit after 8 s (#77, #185)
+- Desktop window geometry (position, size, maximized) persisted to `userData/window-state.json`, with off-screen-monitor validation (#98, #178)
+- CI: production dependency audit (`npm audit --omit=dev --audit-level=high`), uploadable full audit JSON artifact, version-consistency check, and a desktop server-bundle build check (#80, #85, #100, #176)
+- `npm run version:sync` / `version:check` to keep all five package versions aligned from the root (#80)
+
+### Fixed
+- Inner-shadow SVG filter rendered as an outer shadow (or was hidden under opaque fills): corrected alpha-mask recipe and merge order so inset shadows render as real inner shadows
+- Long unbroken words in text now wrap character-by-character instead of overflowing (#786f13e from #70)
+- Copy/paste and duplicate preserve the original parent (children no longer jump to the page root); nested multi-selection is de-duplicated via top-level selection
+- Toolbar SVG/PNG export now uses the same `resolveExportTarget` path as the inspector, so multi-selection exports the selection instead of only the first node
+- Inspector number inputs re-sync their draft after min/max clamping and commit on blur; inspector controls gained ARIA wiring (`aria-expanded/controls`, `aria-pressed`, labels)
+- Headless `apply_ops` runs are serialized per project, preventing lost updates from parallel agent requests; the per-project queue no longer creates an unhandled rejection that could crash the server
+- `OPENFRAME_WS_TIMEOUT` is validated and clamped to 1–60 s; invalid values fall back to 20 s
+- Hex color parser now handles `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa` explicitly with correct alpha scaling
 
 ### Changed
 - Dependabot updates merged: GitHub Actions (checkout/setup-node v7, action-gh-release v3), concurrently 10, Vitest 5, Electron 45 (desktop smoke-tested)

@@ -19,6 +19,11 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      - name: Security audit (production dependencies, high+)
+        # Schlägt nur bei hohen/kritischen Advisories im Produktions-Dependency-Tree fehl (#100/#176).
+        run: npm audit --omit=dev --audit-level=high
+      - name: Version consistency (#80)
+        run: npm run version:check
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
@@ -27,6 +32,15 @@ jobs:
         run: npm test --if-present
       - name: Build
         run: npm run build
+      - name: Desktop server bundle builds (#85)
+        # Stellt sicher, dass der für die Desktop-App gebündelte Server nicht still bricht.
+        # Electron-Binary wird nicht benötigt (nur esbuild zum Bündeln).
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: |
+          npm ci --prefix desktop
+          npm run desktop:bundle
+          test -f desktop/dist-server/server.mjs
       - name: Start server for smoke test
         run: |
           nohup npm run start > /tmp/openframe-server.log 2>&1 &
@@ -38,3 +52,22 @@ jobs:
           exit 1
       - name: MCP smoke test
         run: npm run smoke:mcp
+
+  audit-report:
+    name: Dependency audit report
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Generate audit JSON
+        # Immer einen Report erzeugen (auch wenn Advisories gefunden werden) – wird als Artefakt hochgeladen.
+        run: npm audit --json > npm-audit-report.json || true
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-report
+          path: npm-audit-report.json
+      - name: Fail on high/critical advisories
+        run: npm audit --audit-level=high

@@ -47,7 +47,7 @@ Built with TypeScript, React 19, Vite, Tailwind CSS 4, Fastify and the official 
 - Export as SVG, PNG (2×) or JSON.
 
 ### 🤖 AI-Native MCP Server
-- Built-in MCP server over stdio (`server/src/mcp.ts`) with 17 design tools.
+- Built-in MCP server over stdio (`server/src/mcp.ts`) with 23 design tools.
 - Realtime WebSocket sync: when the editor is open, agent changes appear instantly on the canvas – with undo history and autosave.
 - Works headless too: without the editor, the server applies changes directly to the project file.
 - Export frames as high-resolution SVG or PNG straight from the agent.
@@ -231,14 +231,20 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `add_node` | Add frame, rectangle, ellipse, text, vector, group or card – with fills, gradients, effects, radius and text |
 | `add_image` | Add an image from a local file path, data URL or Base64 (stored under `projects/assets`) |
 | `update_node` | Patch node properties (nested objects merge, arrays replace) |
+| `rename_node` | Rename a single node without recreating it |
 | `delete_node` | Delete a node and all of its children |
+| `duplicate_node` | Duplicate a node incl. children with fresh IDs (offset 24 px, same parent) |
+| `move_node` | Move/reparent a node (`parentId` + `index`) |
+| `reorder_node` | Bring a node to front or send it to the back of its parent |
 | `add_page` | Add a page to the project |
+| `list_pages` | List all pages with IDs, names and node counts |
+| `rename_page` | Rename a page |
+| `duplicate_page` | Duplicate a page incl. all nodes with fresh IDs |
+| `delete_page` | Delete a page (the last page cannot be deleted) |
 | `apply_ops` | Apply several scene operations (add/update/delete/move nodes, pages) atomically in one call – the efficient path for larger changes; `move_node` moves a node to another parent/index, `move_page` reorders pages |
 | `rename_project` | Rename a project |
 | `duplicate_project` | Duplicate a project |
 | `delete_project` | Move a project to the trash (restorable for 30 days, see below) |
-| `rename_page` | Rename a page |
-| `delete_page` | Delete a page (the last page cannot be deleted) |
 | `export_frame` | Export a frame as SVG or high-resolution PNG to `./exports` |
 
 ### Example prompt

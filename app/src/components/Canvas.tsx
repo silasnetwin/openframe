@@ -342,13 +342,19 @@ export function Canvas() {
     const onFit = () => fitViewRef.current();
     const onZoomSelection = () => zoomToSelectionRef.current();
     const onZoomReset = () => zoomToRef.current(1);
+    const onZoomIn = () => zoomToRef.current(useEditor.getState().zoom * 1.25);
+    const onZoomOut = () => zoomToRef.current(useEditor.getState().zoom / 1.25);
     window.addEventListener("openframe:fit", onFit);
     window.addEventListener("openframe:zoom-selection", onZoomSelection);
     window.addEventListener("openframe:zoom-reset", onZoomReset);
+    window.addEventListener("openframe:zoom-in", onZoomIn);
+    window.addEventListener("openframe:zoom-out", onZoomOut);
     return () => {
       window.removeEventListener("openframe:fit", onFit);
       window.removeEventListener("openframe:zoom-selection", onZoomSelection);
       window.removeEventListener("openframe:zoom-reset", onZoomReset);
+      window.removeEventListener("openframe:zoom-in", onZoomIn);
+      window.removeEventListener("openframe:zoom-out", onZoomOut);
     };
   }, []);
 

@@ -51,7 +51,7 @@ export class Hub {
   private clients = new Map<WebSocket, Client>();
   private pending = new Map<string, Pending>();
   /** Laufende headless Read-Modify-Write-Sequenzen pro Projekt (serialisiert, verhindert Lost Updates). */
-  private projectQueues = new Map<string, Promise<any>>();
+  private projectQueues = new Map<string, Promise<unknown>>();
   private seq = 0;
 
   constructor(private log: (message: string) => void = () => {}) {}
@@ -210,13 +210,16 @@ export class Hub {
     });
   }
 
-  private enqueueProjectTask(projectId: string, task: () => Promise<any>): Promise<any> {
+  private enqueueProjectTask(projectId: string, task: () => Promise<unknown>): Promise<unknown> {
     const existing = this.projectQueues.get(projectId);
     if (existing) return existing;
-    const p = task();
-    this.projectQueues.set(projectId, p);
-    p.finally(() => this.projectQueues.delete(projectId));
-    return p;
+    // Die finally-Kette ist DIE zurückgegebene/gespeicherte Promise – so gibt es
+    // keine unbeobachtete abgeleitete Promise (würde sonst den Prozess crashen).
+    const run = task().finally(() => {
+      this.projectQueues.delete(projectId);
+    });
+    this.projectQueues.set(projectId, run);
+    return run;
   }
 
   private async headless(request: AgentRequest): Promise<unknown> {

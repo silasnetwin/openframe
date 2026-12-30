@@ -103,6 +103,22 @@ export function useKeyboardShortcuts(): void {
           state.sendToBack();
           return;
         }
+        // Standard-Zoom-Kürzel (#84): Str/Cmd + Plus/Minus/0 – verhindert auch das Browser-Zoomen.
+        if (key === "=" || key === "+" || event.code === "NumpadAdd") {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("openframe:zoom-in"));
+          return;
+        }
+        if (key === "-" || key === "_" || event.code === "NumpadSubtract") {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("openframe:zoom-out"));
+          return;
+        }
+        if (key === "0" || event.code === "Numpad0") {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("openframe:zoom-reset"));
+          return;
+        }
         return;
       }
 

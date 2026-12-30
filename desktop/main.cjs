@@ -6,7 +6,7 @@
  * Projekte/Exporte liegen in `userData` (z.B. %APPDATA%\OpenFrame),
  * im Dev-Modus weiter im Repo unter ./projects.
  */
-const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu, screen } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -57,6 +57,52 @@ process.on("uncaughtException", (error) => {
 process.on("unhandledRejection", (reason) => {
   appendLog(`unhandledRejection: ${reason?.stack || reason}`);
 });
+
+/* ------------------------------------------------------------------ */
+/* Fenstergeometrie persistieren (#98/#178): Position, Größe, Maximiert */
+/* ------------------------------------------------------------------ */
+const WINDOW_STATE_FILE = path.join(app.getPath("userData"), "window-state.json");
+
+function loadWindowState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(WINDOW_STATE_FILE, "utf8"));
+    if (!raw || typeof raw !== "object") return null;
+    const width = Number(raw.width);
+    const height = Number(raw.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 800 || height < 600) return null;
+    // Sicherstellen, dass das Fenster auf einem angeschlossenen Monitor liegt
+    // (z. B. externer Monitor abgezogen): mindestens 120 px sichtbar.
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      const visible = screen.getAllDisplays().some((d) => {
+        const b = d.bounds;
+        return x + width - 120 > b.x && x + 120 < b.x + b.width && y + height - 120 > b.y && y + 120 < b.y + b.height;
+      });
+      if (!visible) return { width, height, maximized: Boolean(raw.maximized) };
+      return { x, y, width, height, maximized: Boolean(raw.maximized) };
+    }
+    return { width, height, maximized: Boolean(raw.maximized) };
+  } catch {
+    return null;
+  }
+}
+
+let saveStateTimer = null;
+function saveWindowState(win) {
+  if (!win || win.isDestroyed()) return;
+  clearTimeout(saveStateTimer);
+  saveStateTimer = setTimeout(() => {
+    try {
+      const maximized = win.isMaximized();
+      // Im maximierten Zustand die normalen Bounds speichern, nicht die Bildschirmgröße.
+      const bounds = maximized ? win.getNormalBounds() : win.getBounds();
+      fs.writeFileSync(WINDOW_STATE_FILE, JSON.stringify({ ...bounds, maximized }, null, 2), "utf8");
+    } catch (error) {
+      appendLog(`Fensterstatus konnte nicht gespeichert werden: ${error.message}`);
+    }
+  }, 250);
+}
 
 // Lightweight: kein persistentes Sync-/Occlusion-Tracking – Chromium darf
 // verdeckte Fenster stärker drosseln. Spart CPU/RAM, wenn die App nicht im Fokus ist.
@@ -154,9 +200,12 @@ function registerWindowIpc() {
 }
 
 function createWindow() {
+  const savedState = loadWindowState();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: savedState?.width ?? 1440,
+    height: savedState?.height ?? 900,
+    ...(Number.isFinite(savedState?.x) ? { x: savedState.x } : {}),
+    ...(Number.isFinite(savedState?.y) ? { y: savedState.y } : {}),
     minWidth: 1024,
     minHeight: 640,
     show: false,
@@ -183,6 +232,11 @@ function createWindow() {
   };
   mainWindow.on("maximize", notifyMax);
   mainWindow.on("unmaximize", notifyMax);
+  // Geometrie persistieren (#98/#178)
+  mainWindow.on("resize", () => saveWindowState(mainWindow));
+  mainWindow.on("move", () => saveWindowState(mainWindow));
+  mainWindow.on("close", () => saveWindowState(mainWindow));
+  if (savedState?.maximized) mainWindow.maximize();
   Menu.setApplicationMenu(null);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith(SERVER_URL)) shell.openExternal(url);

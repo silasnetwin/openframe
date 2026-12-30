@@ -267,19 +267,25 @@ function buildFilter(effects: Effect[], ctx: RenderCtx): string | null {
       );
       prev = result;
     } else if (effect.type === "inner-shadow") {
+      // Korrekte Inner-Shadow-Rezeptur (vgl. CSS `box-shadow: inset`):
+      // versetzte+geblurrte Alpha-Maske von der Original-Form abziehen (`out`),
+      // sodass nur der weiche Randstreifen innerhalb der Form bleibt; Farbe
+      // hineinfluten und den Schatten ÜBER die Quelle legen (nicht darunter,
+      // sonst verdeckt die opake Füllung ihn). Mit Effekt-Ketten bleibt
+      // `prev` (Quelle + vorherige Effekte) im Merge erhalten.
       const offset = `io${index}`;
       const blur = `ib${index}`;
-      const inverted = `ii${index}`;
+      const band = `ii${index}`;
       const color = `ic${index}`;
       const shadow = `is${index}`;
       const merged = `im${index}`;
       prims.push(
         `<feOffset in="SourceAlpha" dx="${num(effect.x)}" dy="${num(effect.y)}" result="${offset}"/>`,
         `<feGaussianBlur in="${offset}" stdDeviation="${num(Math.max(0, effect.blur) / 2)}" result="${blur}"/>`,
-        `<feComposite in="${blur}" in2="SourceAlpha" operator="out" result="${inverted}"/>`,
+        `<feComposite in="SourceAlpha" in2="${blur}" operator="out" result="${band}"/>`,
         `<feFlood flood-color="${escapeXml(effect.color)}" result="${color}"/>`,
-        `<feComposite in="${color}" in2="${inverted}" operator="in" result="${shadow}"/>`,
-        `<feMerge result="${merged}"><feMergeNode in="${shadow}"/><feMergeNode in="${prev}"/></feMerge>`,
+        `<feComposite in="${color}" in2="${band}" operator="in" result="${shadow}"/>`,
+        `<feMerge result="${merged}"><feMergeNode in="${prev}"/><feMergeNode in="${shadow}"/></feMerge>`,
       );
       prev = merged;
     } else if (effect.type === "layer-blur") {
@@ -338,7 +344,29 @@ function wrapText(
       continue;
     }
     let line = "";
+    const breakLongWord = (word: string): string[] => {
+      const chunks: string[] = [];
+      let rest = word;
+      while (rest.length > 1 && measure(rest) > maxWidth) {
+        let cut = 1;
+        for (let i = 2; i <= rest.length; i++) {
+          if (measure(rest.slice(0, i)) <= maxWidth) cut = i;
+          else break;
+        }
+        chunks.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
+      if (rest) chunks.push(rest);
+      return chunks;
+    };
     for (const word of paragraph.split(" ")) {
+      if (word && measure(word) > maxWidth) {
+        if (line) result.push(line);
+        const chunks = breakLongWord(word);
+        result.push(...chunks.slice(0, -1));
+        line = chunks[chunks.length - 1] ?? "";
+        continue;
+      }
       const candidate = line ? `${line} ${word}` : word;
       if (line && measure(candidate) > maxWidth) {
         result.push(line);
