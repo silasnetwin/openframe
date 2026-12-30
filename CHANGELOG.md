@@ -6,6 +6,8 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-31
+
 ### Added
 - CI pipeline (typecheck, lint, unit tests, build, MCP smoke test) on every PR/push (#1, #4)
 - Unit tests for `shared/` (ops, geometry, renderer snapshot) via Vitest; ESLint + Prettier (#2, #3, #43)
