@@ -34,11 +34,9 @@ jobs:
         run: npm run build
       - name: Desktop server bundle builds (#85)
         # Stellt sicher, dass der für die Desktop-App gebündelte Server nicht still bricht.
-        # Electron-Binary wird nicht benötigt (nur esbuild zum Bündeln).
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        # build-server.mjs braucht nur esbuild (aus dem Root-Dependency-Tree via Vite);
+        # kein separater desktop-npm-install / Electron-Download nötig.
         run: |
-          npm ci --prefix desktop
           npm run desktop:bundle
           test -f desktop/dist-server/server.mjs
       - name: Start server for smoke test
