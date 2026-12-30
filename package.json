@@ -44,6 +44,10 @@
   "allowScripts": {
     "esbuild@0.28.2": true
   },
+  "optionalDependencies": {
+    "@tailwindcss/oxide-linux-x64-gnu": "4.3.5",
+    "@tailwindcss/oxide-linux-x64-musl": "4.3.5"
+  },
   "engines": {
     "node": ">=22"
   }
