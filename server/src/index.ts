@@ -22,10 +22,12 @@ import {
   readAsset,
   readProject,
   renameProject,
+  RevisionConflictError,
   saveAsset,
   saveExport,
+  saveProjectWithRevision,
   summarizeProject,
-  writeProject,
+  docRevision,
 } from "./storage.js";
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -97,13 +99,55 @@ app.post("/api/projects", async (request) => {
   return createProject(body.name ?? "Unbenannt");
 });
 
-app.get<{ Params: { id: string } }>("/api/projects/:id", async (request) => readProject(request.params.id));
+app.get<{ Params: { id: string } }>("/api/projects/:id", async (request, reply) => {
+  const doc = await readProject(request.params.id);
+  const revision = docRevision(doc);
+  // Revision für Clients sichtbar machen (If-Match-Basis, #31).
+  reply.header("etag", `"${revision}"`);
+  reply.header("x-revision", String(revision));
+  return doc;
+});
 
-app.put<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
+/**
+ * Parst den `If-Match`-Header: `"3"`/`W/"3"`/`3` → 3, `*` → null (erzwingen),
+ * nicht vorhanden → undefined (keine Prüfung für ältere Clients/Skripte).
+ */
+function parseIfMatch(header: string | string[] | undefined): number | null | undefined {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value) return undefined;
+  const first = value.split(",")[0]!.trim();
+  if (first === "*") return null;
+  const match = /^(?:W\/)?"?(\d+)"?$/.exec(first);
+  return match ? Number(match[1]) : undefined;
+}
+
+app.put<{ Params: { id: string } }>("/api/projects/:id", async (request, reply) => {
   const doc = request.body as OpenFrameDocument;
   assertDocument(doc);
-  const saved = await writeProject(request.params.id, doc);
-  return { ok: true, project: summarizeProject(saved) };
+  const expected = parseIfMatch(request.headers["if-match"]);
+  try {
+    const saved = await saveProjectWithRevision(request.params.id, doc, expected ?? null);
+    reply.header("etag", `"${saved.revision ?? 0}"`);
+    reply.header("x-revision", String(saved.revision ?? 0));
+    return { ok: true, revision: saved.revision ?? 0, updatedAt: saved.updatedAt, project: summarizeProject(saved) };
+  } catch (error) {
+    if (error instanceof RevisionConflictError) {
+      reply
+        .code(409)
+        .header("etag", `"${error.revision}"`)
+        .header("x-revision", String(error.revision));
+      return {
+        error: error.message,
+        code: "revision_conflict",
+        revision: error.revision,
+        // Aktuellen Serverstand mitliefern, damit der Editor einen
+        // Übernehmen/Überschreiben-Dialog zeigen kann (#31).
+        current: error.current,
+        project: summarizeProject(error.current),
+      };
+    }
+    throw error;
+  }
 });
 
 app.patch<{ Params: { id: string } }>("/api/projects/:id", async (request) => {

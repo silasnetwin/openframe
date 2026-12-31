@@ -9,7 +9,8 @@
     "mcp": "tsx src/mcp.ts",
     "smoke:mcp": "tsx scripts/mcp-smoke.ts",
     "typecheck": "tsc --noEmit",
-    "bench": "tsx scripts/bench.ts"
+    "bench": "tsx scripts/bench.ts",
+    "cleanup:assets": "tsx scripts/cleanup-assets.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

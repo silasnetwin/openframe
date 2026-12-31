@@ -199,6 +199,60 @@ await call("reorder_node", { projectId: temp.projectId, nodeId: tempFrame.frameI
 await call("reorder_node", { projectId: temp.projectId, nodeId: tempFrame.frameId, position: "back" });
 await call("move_node", { projectId: temp.projectId, nodeId: dupNode.nodeId, index: 0 });
 
+// convert_to_frame (#157): zwei Nodes in einen neuen Frame wrappen
+const rectA = (await call("add_node", {
+  type: "rectangle",
+  projectId: temp.projectId,
+  parentId: tempFrame.frameId,
+  name: "Wrap A",
+  x: 10,
+  y: 10,
+  width: 50,
+  height: 50,
+})) as { nodeId: string } | null;
+const rectB = (await call("add_node", {
+  type: "rectangle",
+  projectId: temp.projectId,
+  parentId: tempFrame.frameId,
+  name: "Wrap B",
+  x: 100,
+  y: 100,
+  width: 50,
+  height: 50,
+})) as { nodeId: string } | null;
+if (!rectA?.nodeId || !rectB?.nodeId) throw new Error("Wrap-Test-Nodes konnten nicht angelegt werden");
+const wrapped = (await call("convert_to_frame", {
+  projectId: temp.projectId,
+  nodeIds: [rectA.nodeId, rectB.nodeId],
+  name: "Wrapped Frame",
+})) as { frameId: string } | null;
+if (!wrapped?.frameId || wrapped.frameId === rectA.nodeId) {
+  throw new Error("convert_to_frame hat keine neue Frame-ID geliefert");
+}
+const afterWrap = (await call("get_document", { projectId: temp.projectId })) as {
+  document: { pages: Array<{ children: unknown[] }> };
+} | null;
+function findDeep(nodes: unknown[], id: string): { type?: string; children?: Array<{ id: string }> } | null {
+  for (const node of nodes as Array<Record<string, unknown>>) {
+    if (node.id === id) return node as { type?: string; children?: Array<{ id: string }> };
+    const kids = node.children as unknown[] | undefined;
+    if (Array.isArray(kids)) {
+      const hit = findDeep(kids, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+const wrappedFrame = afterWrap
+  ? afterWrap.document.pages.map((p) => findDeep(p.children, wrapped.frameId)).find(Boolean)
+  : null;
+if (!wrappedFrame || wrappedFrame.type !== "frame") throw new Error("Gewrappter Frame im Dokument nicht gefunden");
+const wrappedChildIds = (wrappedFrame.children ?? []).map((c: { id: string }) => c.id);
+if (!wrappedChildIds.includes(rectA.nodeId) || !wrappedChildIds.includes(rectB.nodeId)) {
+  throw new Error("convert_to_frame hat die Nodes nicht in den Frame gewrappt");
+}
+console.log(`convert_to_frame OK: Frame ${wrapped.frameId} enthält ${wrappedChildIds.length} Nodes`);
+
 // Seite duplizieren (#140) und wieder löschen
 const dupPage = (await call("duplicate_page", { projectId: temp.projectId, pageId: tempPage.pageId })) as { pageId: string } | null;
 if (!dupPage?.pageId || dupPage.pageId === tempPage.pageId) throw new Error("duplicate_page hat keine neue Seiten-ID geliefert");
@@ -239,6 +293,7 @@ await expectError("export_frame", { projectId, frameId: "frame-gibt-es-nicht", f
 await expectError("update_node", { projectId, nodeId: "node-gibt-es-nicht", patch: { x: 1 } });
 await expectError("delete_node", { projectId, nodeId: "node-gibt-es-nicht" });
 await expectError("open_project", { projectId: "gibt-es-nicht-123" });
+await expectError("convert_to_frame", { projectId, nodeIds: ["node-gibt-es-nicht"] });
 
 await client.close();
 console.log("\nSmoke-Test abgeschlossen.");

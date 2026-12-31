@@ -1085,6 +1085,57 @@ server.registerTool(
 );
 
 server.registerTool(
+  "convert_to_frame",
+  {
+    title: "Auswahl in Frame umwandeln",
+    description:
+      "Wandelt die angegebenen Nodes in einen Frame um (#157): Eine Mehrfachauswahl wird in einen neuen Frame gewrappt " +
+      "(Kinder werden relativ zum Frame positioniert), eine einzelne Gruppe wird direkt zum Frame. " +
+      "Entspricht der Editor-Funktion Strg+Alt+G (convertSelectionToFrame). Gibt die ID des resultierenden Frames zurück.",
+    inputSchema: {
+      projectId: projectIdSchema,
+      nodeIds: z
+        .array(z.string())
+        .min(1)
+        .describe("IDs der umzuwandelnden Nodes (die aktuelle Auswahl). Verschachtelte Nachkommen werden automatisch als Teil ihrer Vorfahren behandelt."),
+      name: z.string().optional().describe("Name des neuen Frames (Standard: „Frame“)."),
+    },
+  },
+  async (args) =>
+    run(async () => {
+      const projectId = await resolveProject(args.projectId);
+      // Für den Wrap-Fall vergeben wir die neue Frame-ID vorab, damit das
+      // Ergebnis eindeutig adressierbar ist. Bei Einzel-Frame/Gruppe behält
+      // die Op die bestehende ID – das lösen wir über das Ergebnisdokument auf.
+      const newFrameId = createId("frame");
+      const result = (await bridge.request({
+        kind: "apply_ops",
+        projectId,
+        ops: [
+          {
+            op: "wrap_in_frame",
+            nodeIds: args.nodeIds,
+            frameId: newFrameId,
+            ...(args.name ? { name: args.name } : {}),
+          },
+        ],
+      })) as { document?: OpenFrameDocument };
+
+      let frameId = newFrameId;
+      const resultDoc = result?.document;
+      if (resultDoc && !findNode(getActivePage(resultDoc).children, newFrameId)) {
+        // Kein neuer Frame angelegt → Einzel-Frame/Gruppe: bestehende ID nutzen.
+        const existing = args.nodeIds
+          .map((id) => findNode(getActivePage(resultDoc).children, id))
+          .find((node): node is SceneNode => !!node && node.type === "frame");
+        if (existing) frameId = existing.id;
+      }
+
+      return { projectId, frameId, sourceNodeIds: args.nodeIds, projectUrl: projectUrl(projectId) };
+    }),
+);
+
+server.registerTool(
   "duplicate_page",
   {
     title: "Seite duplizieren",
@@ -1118,8 +1169,8 @@ server.registerTool(
   {
     title: "Mehrere Operationen atomar anwenden",
     description:
-      "Führt mehrere Szenegraph-Operationen in einem Tool-Call aus (add_node, update_node, delete_node, move_node, add_page, update_page, delete_page, set_active_page, move_page). " +
-      "move_node verschiebt eine Node in einen anderen Parent / an eine andere Position (parentId + index), move_page ordnet Seiten neu. " +
+      "Führt mehrere Szenegraph-Operationen in einem Tool-Call aus (add_node, update_node, delete_node, move_node, wrap_in_frame, add_page, update_page, delete_page, set_active_page, move_page). " +
+      "move_node verschiebt eine Node in einen anderen Parent / an eine andere Position (parentId + index), move_page ordnet Seiten neu, wrap_in_frame wrappt Nodes in einen Frame. " +
       "Effizientester Weg für größere Änderungen: ein Call statt vieler add_node/update_node-Aufrufe. Operationen werden nacheinander angewendet; schlägt eine fehl, meldet das Tool den Fehler." +
       linkHint,
     inputSchema: {

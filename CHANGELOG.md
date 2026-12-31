@@ -6,6 +6,15 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 
 ## [Unreleased]
 
+### Added
+- Optimistic concurrency for project saves (#31): every document carries a monotonic server-side `revision`. `PUT /api/projects/:id` accepts `If-Match` and answers `409 revision_conflict` (with the current server document) instead of silently overwriting a newer stand – the editor shows an adopt/overwrite dialog, MCP/Hub paths get an atomic per-project read-modify-write, and a rejected save creates no history snapshot. `GET`/`PUT` responses expose `ETag`/`X-Revision` headers.
+- MCP tool `convert_to_frame` (#157) plus the shared `wrap_in_frame` scene op: wraps a selection into a new frame (single group converts in place), mirroring the editor's Ctrl+Alt+G.
+- Asset garbage collection (#33): `npm run cleanup:assets` lists (dry-run) or deletes (`--apply`, 7-day grace by default) assets not referenced by any active document, `.history/` snapshot or trash entry.
+- `listProjects` summary cache keyed by mtime+size (#78), so project listing no longer re-parses every project file on each call.
+
+### Fixed
+- Headless `apply_ops` queue could silently drop operations requested while another task was running for the same project; the read-modify-write now runs through one serialized per-project lock in the storage layer (#31).
+
 ## [0.4.0] – 2026-12-31
 
 ### Added

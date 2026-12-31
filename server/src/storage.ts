@@ -147,20 +147,49 @@ export function summarizeProject(doc: OpenFrameDocument): ProjectSummary {
   };
 }
 
+/**
+ * Summary-Cache für {@link listProjects} (#78): Pro Datei werden mtimeMs +
+ * Größe geprüft; nur bei Änderung wird die Datei neu gelesen/geparst/validiert.
+ * Die atomaren Writes (#30) erzeugen einen neuen Inode/mtime, sodass der Cache
+ * sicher invalidiert wird.
+ */
+interface CachedSummary {
+  mtimeMs: number;
+  size: number;
+  summary: ProjectSummary;
+}
+const summaryCache = new Map<string, CachedSummary>();
+
 export async function listProjects(): Promise<ProjectSummary[]> {
   await ensureProjectsDir();
   const entries = await fs.readdir(PROJECTS_DIR);
+  const entrySet = new Set(entries);
   const projects: ProjectSummary[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(EXT)) continue;
+    const full = path.join(PROJECTS_DIR, entry);
     try {
-      const raw = await fs.readFile(path.join(PROJECTS_DIR, entry), "utf8");
-      const doc = JSON.parse(raw) as OpenFrameDocument;
-      assertDocument(doc);
-      projects.push(summarizeProject(doc));
+      const stat = await fs.stat(full);
+      const cached = summaryCache.get(entry);
+      let summary: ProjectSummary;
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        summary = cached.summary;
+      } else {
+        const raw = await fs.readFile(full, "utf8");
+        const doc = JSON.parse(raw) as OpenFrameDocument;
+        assertDocument(doc);
+        summary = summarizeProject(doc);
+        summaryCache.set(entry, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+      }
+      projects.push(summary);
     } catch (error) {
+      summaryCache.delete(entry);
       console.error(`[storage] Überspringe ungültige Datei ${entry}:`, error instanceof Error ? error.message : error);
     }
+  }
+  // Entfernte/umbenannte Projektdateien aus dem Cache räumen.
+  for (const key of summaryCache.keys()) {
+    if (!entrySet.has(key)) summaryCache.delete(key);
   }
   return projects.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
@@ -212,13 +241,107 @@ async function snapshotBeforeOverwrite(id: string): Promise<void> {
   }
 }
 
-export async function writeProject(id: string, doc: OpenFrameDocument): Promise<OpenFrameDocument> {
+/* ------------------------------------------------------------------ */
+/* Nebenläufigkeit: Revisionen + optimistische Sperre (#31)             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Fehler bei veralteter Schreibbasis (HTTP 409). Trägt den aktuellen
+ * Serverstand, damit Clients einen Konflikt-Dialog bzw. eine klare
+ * MCP-Meldung mit dem aktuellen Stand bauen können.
+ */
+export class RevisionConflictError extends Error {
+  statusCode = 409;
+  code = "revision_conflict" as const;
+  constructor(
+    message: string,
+    public readonly current: OpenFrameDocument,
+    public readonly revision: number,
+  ) {
+    super(message);
+    this.name = "RevisionConflictError";
+  }
+}
+
+/** Revision eines Dokuments (alte Dateien ohne Feld starten bei 0). */
+export function docRevision(doc: OpenFrameDocument | null | undefined): number {
+  const revision = (doc as { revision?: unknown } | null | undefined)?.revision;
+  return typeof revision === "number" && Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : 0;
+}
+
+/**
+ * Serialisierte, pro Projekt getrennte Schreibkette. Vergleich + Ersetzen
+ * (CAS) und Headless-Read-Modify-Write laufen dadurch als eine unteilbare
+ * Operation – auch wenn REST-PUT, MCP/Hub und ein zweiter Editor gleichzeitig
+ * schreiben (siehe #31).
+ */
+const projectQueues = new Map<string, Promise<unknown>>();
+
+export function withProjectLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+  const previous = projectQueues.get(projectId) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  // In der Kette gespeichert wird ein niemals rejectender Tail, damit keine
+  // unbeobachtete Ablehnung den Prozess beendet; `run` gibt den echten Fehler
+  // an den jeweiligen Aufrufer weiter.
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  projectQueues.set(projectId, tail);
+  void tail.then(() => {
+    if (projectQueues.get(projectId) === tail) projectQueues.delete(projectId);
+  });
+  return run;
+}
+
+/** Liest ein Projekt, gibt bei 404 null zurück (andere Fehler werfen weiter). */
+async function readProjectOrNull(id: string): Promise<OpenFrameDocument | null> {
+  try {
+    return await readProject(id);
+  } catch (error) {
+    if ((error as { statusCode?: number } | null)?.statusCode === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * Schreibt ein Dokument atomar. Die Projekt-Sperre muss vom Aufrufer bereits
+ * gehalten werden (`withProjectLock`).
+ *
+ * `expectedRevision` (nicht null/undefined) aktiviert die CAS-Prüfung: Weicht
+ * die Revision auf der Platte ab, wird NICHT geschrieben und KEIN History-
+ * Snapshot angelegt, sondern ein {@link RevisionConflictError} mit aktuellem
+ * Stand geworfen. Jeder erfolgreiche Schreibvorgang erhöht die Revision
+ * monoton – auch zwei Schreibvorgänge in derselben Millisekunde erhalten
+ * dadurch unterschiedliche Token.
+ */
+async function persistProject(
+  id: string,
+  doc: OpenFrameDocument,
+  expectedRevision?: number | null,
+): Promise<OpenFrameDocument> {
   assertDocument(doc);
+
+  const current = await readProjectOrNull(id);
+  const currentRevision = docRevision(current);
+
+  if (expectedRevision !== undefined && expectedRevision !== null) {
+    const expected = Number(expectedRevision);
+    if (Number.isFinite(expected) && current && expected !== currentRevision) {
+      throw new RevisionConflictError(
+        `Konflikt: Das Projekt wurde zwischenzeitlich von jemand anderem geändert (Server-Revision ${currentRevision}, gesendete Basis ${expected}).`,
+        current,
+        currentRevision,
+      );
+    }
+  }
+
   await ensureProjectsDir();
   await snapshotBeforeOverwrite(id);
   const normalized: OpenFrameDocument = {
     ...structuredClone(doc),
     id,
+    revision: currentRevision + 1,
     updatedAt: new Date().toISOString(),
   };
   // Atomar schreiben (#30): erst Temp-Datei im selben Verzeichnis (fsync),
@@ -240,6 +363,37 @@ export async function writeProject(id: string, doc: OpenFrameDocument): Promise<
     throw error;
   }
   return normalized;
+}
+
+/** Normaler Schreibzugriff (letzter Stand gewinnt) – pro Projekt serialisiert. */
+export async function writeProject(id: string, doc: OpenFrameDocument): Promise<OpenFrameDocument> {
+  return withProjectLock(id, () => persistProject(id, doc, undefined));
+}
+
+/** CAS-Schreibzugriff für `PUT /api/projects/:id` mit `If-Match` (#31). */
+export async function saveProjectWithRevision(
+  id: string,
+  doc: OpenFrameDocument,
+  expectedRevision: number | null,
+): Promise<OpenFrameDocument> {
+  return withProjectLock(id, () => persistProject(id, doc, expectedRevision));
+}
+
+/**
+ * Atomare Read-Modify-Write-Sequenz für den headless MCP-/Hub-Pfad:
+ * lesen → anwenden → schreiben, ohne dass eine zweite Operation dazwischen-
+ * kommt. Ersetzt die frühere In-Memory-Queue, die nachfolgende Tasks bei
+ * laufender Aufgabe nur zurückgab (und damit deren Ops verwarf).
+ */
+export async function modifyProject(
+  id: string,
+  modify: (doc: OpenFrameDocument) => OpenFrameDocument | Promise<OpenFrameDocument>,
+): Promise<OpenFrameDocument> {
+  return withProjectLock(id, async () => {
+    const doc = await readProject(id);
+    const next = await modify(doc);
+    return persistProject(id, next, undefined);
+  });
 }
 
 export const TRASH_DIR = path.join(PROJECTS_DIR, ".trash");
@@ -532,4 +686,111 @@ export function findNodeInDocument(doc: OpenFrameDocument, nodeId: string): Scen
     if (node) return node;
   }
   return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Asset-GC: verwaiste Bilder finden (#33)                              */
+/* ------------------------------------------------------------------ */
+
+/** Bild-/Asset-Dateinamen, wie sie in Dokument-JSONs vorkommen (src, SVG-Hrefs …). */
+const ASSET_REFERENCE_PATTERN = /[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)/gi;
+
+/** Alle Projekt-JSON-Dateien unter dem Projektverzeichnis (aktiv + .history + .trash). */
+async function collectProjectJsonFiles(dir: string, acc: string[] = []): Promise<string[]> {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      // Der Asset-Ordner enthält keine Projektdokumente.
+      if (path.resolve(full) === path.resolve(ASSETS_DIR)) continue;
+      await collectProjectJsonFiles(full, acc);
+    } else if (entry.isFile() && entry.name.endsWith(EXT)) {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
+
+export interface AssetFileInfo {
+  name: string;
+  sizeBytes: number;
+  mtimeMs: number;
+}
+
+/** Listet alle Dateien im Asset-Ordner mit Größe/Änderungszeit. */
+export async function listAssetFiles(): Promise<AssetFileInfo[]> {
+  let names: string[];
+  try {
+    names = await fs.readdir(ASSETS_DIR);
+  } catch {
+    return [];
+  }
+  const files: AssetFileInfo[] = [];
+  for (const name of names) {
+    if (!ASSET_PATTERN.test(name)) continue;
+    try {
+      const stat = await fs.stat(path.join(ASSETS_DIR, name));
+      if (!stat.isFile()) continue;
+      files.push({ name, sizeBytes: stat.size, mtimeMs: stat.mtimeMs });
+    } catch {
+      /* Datei verschwunden – überspringen */
+    }
+  }
+  return files;
+}
+
+/**
+ * Scannt alle Projektdokumente (aktive, `.history/`-Snapshots und Papierkorb)
+ * nach referenzierten Asset-Dateinamen. Bewusst textbasiert über das rohe JSON,
+ * damit auch Verweise in SVG-Markup (`<image href>`) erfasst werden.
+ */
+export async function findReferencedAssets(): Promise<Set<string>> {
+  const referenced = new Set<string>();
+  const files = await collectProjectJsonFiles(PROJECTS_DIR);
+  for (const file of files) {
+    let raw: string;
+    try {
+      raw = await fs.readFile(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const match of raw.matchAll(ASSET_REFERENCE_PATTERN)) {
+      if (match[0]) referenced.add(match[0]);
+    }
+  }
+  return referenced;
+}
+
+export interface OrphanAsset extends AssetFileInfo {
+  /** Alter in Tagen (ab letzter Änderung). */
+  ageDays: number;
+}
+
+/**
+ * Findet Assets, die in keinem Projektdokument (inkl. Historie/Papierkorb)
+ * mehr vorkommen. Löscht nichts – das übernimmt das `cleanup:assets`-Skript
+ * bzw. {@link deleteAssetFile}.
+ */
+export async function findOrphanAssets(): Promise<{ orphans: OrphanAsset[]; referencedCount: number; scannedProjects: number }> {
+  const [assets, referenced, projectFiles] = await Promise.all([
+    listAssetFiles(),
+    findReferencedAssets(),
+    collectProjectJsonFiles(PROJECTS_DIR),
+  ]);
+  const now = Date.now();
+  const orphans = assets
+    .filter((asset) => !referenced.has(asset.name))
+    .map((asset) => ({ ...asset, ageDays: Math.max(0, (now - asset.mtimeMs) / 86_400_000) }))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+  return { orphans, referencedCount: referenced.size, scannedProjects: projectFiles.length };
+}
+
+/** Löscht eine einzelne Asset-Datei (mit Namensvalidierung, kein Traversal). */
+export async function deleteAssetFile(name: string): Promise<void> {
+  await fs.unlink(assetFilePath(name));
 }

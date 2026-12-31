@@ -35,6 +35,30 @@ export interface AgentConnectInfo {
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "";
 const JSON_HEADERS = { "content-type": "application/json" };
 
+/**
+ * Fehler bei einer optimistischen Nebenläufigkeitsprüfung (#31, HTTP 409).
+ * Trägt den aktuellen Serverstand, damit der Editor einen
+ * „Übernehmen / Überschreiben“-Dialog anbieten kann.
+ */
+export class ProjectConflictError extends Error {
+  readonly status = 409;
+  readonly code = "revision_conflict";
+  constructor(
+    message: string,
+    readonly revision: number,
+    readonly current: OpenFrameDocument,
+  ) {
+    super(message);
+    this.name = "ProjectConflictError";
+  }
+}
+
+export interface SaveProjectResult {
+  ok: boolean;
+  revision: number;
+  updatedAt?: string;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${url}`, init);
   if (!response.ok) {
@@ -60,12 +84,50 @@ export const api = {
   getProject: (id: string): Promise<OpenFrameDocument> =>
     request(`/api/projects/${encodeURIComponent(id)}`),
 
-  saveProject: (id: string, doc: OpenFrameDocument): Promise<{ ok: boolean }> =>
-    request(`/api/projects/${encodeURIComponent(id)}`, {
+  /**
+   * Speichert ein Projekt. `expectedRevision` setzt den `If-Match`-Header für
+   * die optimistische Sperre (#31). Bei einem veralteten Stand wirft die
+   * Antwort einen {@link ProjectConflictError} mit dem aktuellen Serverdokument.
+   * `force` (`If-Match: *`) überspringt die Prüfung nach expliziter Nutzerwahl.
+   */
+  saveProject: async (
+    id: string,
+    doc: OpenFrameDocument,
+    expectedRevision?: number | null,
+    options?: { force?: boolean },
+  ): Promise<SaveProjectResult> => {
+    const headers: Record<string, string> = { ...JSON_HEADERS };
+    if (options?.force) headers["if-match"] = "*";
+    else if (expectedRevision !== undefined && expectedRevision !== null) {
+      headers["if-match"] = `"${expectedRevision}"`;
+    }
+    const response = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(id)}`, {
       method: "PUT",
-      headers: JSON_HEADERS,
+      headers,
       body: JSON.stringify(doc),
-    }),
+    });
+    if (response.status === 409) {
+      const body = (await response.json().catch(() => null)) as
+        | { error?: string; revision?: number; current?: OpenFrameDocument }
+        | null;
+      throw new ProjectConflictError(
+        body?.error ?? "Das Projekt wurde zwischenzeitlich geändert.",
+        typeof body?.revision === "number" ? body.revision : 0,
+        body?.current ?? (doc as OpenFrameDocument),
+      );
+    }
+    if (!response.ok) {
+      let message = response.statusText;
+      try {
+        const body = (await response.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(message || `HTTP ${response.status}`);
+    }
+    return (await response.json()) as SaveProjectResult;
+  },
 
   renameProject: (id: string, name: string): Promise<{ ok: boolean; project: ProjectSummary }> =>
     request(`/api/projects/${encodeURIComponent(id)}`, {

@@ -1,4 +1,5 @@
 import type { OpenFrameDocument, Page, SceneNode, SceneOp } from "./types";
+import { createNode } from "./defaults";
 
 /** Erlaubte Patch-Schlüssel für `update_node` (Node-Properties; keine Struktur-Keys wie id/type/children). */
 const NODE_PATCH_KEYS: ReadonlySet<string> = new Set([
@@ -203,6 +204,177 @@ export function reflowAutoLayout(nodes: SceneNode[]): void {
   }
 }
 
+function findListContaining(nodes: SceneNode[], id: string): { list: SceneNode[]; index: number } | null {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (node.id === id) return { list: nodes, index: i };
+    if (node.children?.length) {
+      const inner = findListContaining(node.children, id);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+
+export interface WrapInFrameOptions {
+  /** ID für den neu entstehenden Frame (sonst wird eine erzeugt). */
+  frameId?: string;
+  name?: string;
+}
+
+/**
+ * Wandelt die übergebenen Nodes der aktiven Seite in einen Frame um (#157).
+ * Arbeitet in-place auf dem (von `applyOp` geklonten) Dokument und gibt die ID
+ * des (neuen oder bestehenden) Frames zurück.
+ *
+ * Semantik wie `convertSelectionToFrame` im Editor:
+ * - einzelner Frame → No-Op (dessen ID),
+ * - einzelne Gruppe → wird direkt zum Frame (Kinder bleiben erhalten),
+ * - sonst → Top-Level-Auswahl in einen neuen Frame wrappen; die Kinderkoordinaten
+ *   werden relativ zum Frame-Ursprung umgerechnet.
+ */
+export function wrapNodesInFrame(
+  doc: OpenFrameDocument,
+  requestedIds: string[],
+  options: WrapInFrameOptions = {},
+): string {
+  const page = getActivePage(doc);
+  const requested = new Set(requestedIds);
+
+  // Pfade auflösen und auf Top-Level-Einträge reduzieren: ist ein Vorfahr
+  // ebenfalls in der Auswahl, wird der Nachkomme nicht einzeln gewrappt.
+  const entries: Array<{ node: SceneNode; path: SceneNode[] }> = [];
+  for (const id of requested) {
+    const path = findNodePath(page.children, id);
+    if (!path?.length) continue;
+    if (path.slice(0, -1).some((ancestor) => requested.has(ancestor.id))) continue;
+    entries.push({ node: path[path.length - 1]!, path });
+  }
+  if (!entries.length) throw new Error("Keine der angegebenen Nodes existiert auf der aktiven Seite");
+
+  // Einzelner Frame: bereits ein Frame → idempotent zurück.
+  if (entries.length === 1 && entries[0]!.node.type === "frame") {
+    return entries[0]!.node.id;
+  }
+
+  // Einzelne Gruppe: direkt in einen Frame umwandeln (kein Umhängen nötig).
+  if (entries.length === 1 && entries[0]!.node.type === "group") {
+    const group = entries[0]!.node;
+    group.type = "frame";
+    group.clipsContent = true;
+    if (!group.autoLayout) {
+      group.autoLayout = {
+        enabled: false,
+        direction: "column",
+        gap: 12,
+        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+        alignItems: "start",
+        justifyContent: "start",
+      };
+    }
+    return group.id;
+  }
+
+  // --- Mehrfachauswahl (oder einzelne Nicht-Frame-Node) in neuen Frame wrappen ---
+  const ids = new Set(entries.map((entry) => entry.node.id));
+  const paths = entries.map((entry) => entry.path);
+
+  const pathKey = (path: SceneNode[]): string => path.slice(0, -1).map((node) => node.id).join("/");
+  const firstKey = pathKey(paths[0]!);
+  const sameParent = paths.every((path) => pathKey(path) === firstKey);
+  const firstParentPath = paths[0]!.slice(0, -1);
+  const parent = firstParentPath.length ? firstParentPath[firstParentPath.length - 1]! : null;
+  const parentAbs = { x: 0, y: 0 };
+  for (const ancestor of firstParentPath) {
+    parentAbs.x += ancestor.x;
+    parentAbs.y += ancestor.y;
+  }
+
+  const absById = new Map<string, { x: number; y: number }>();
+  const nodeById = new Map<string, SceneNode>();
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const path of paths) {
+    const node = path[path.length - 1]!;
+    let originX = 0;
+    let originY = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      originX += path[i]!.x;
+      originY += path[i]!.y;
+    }
+    const abs = { x: originX + node.x, y: originY + node.y };
+    absById.set(node.id, abs);
+    nodeById.set(node.id, node);
+    minX = Math.min(minX, abs.x);
+    minY = Math.min(minY, abs.y);
+    maxX = Math.max(maxX, abs.x + node.width);
+    maxY = Math.max(maxY, abs.y + node.height);
+  }
+
+  let orderedIds: string[];
+  let insertAt = -1;
+  if (sameParent) {
+    const originalList = parent ? parent.children ?? [] : page.children;
+    orderedIds = originalList.filter((node) => ids.has(node.id)).map((node) => node.id);
+    const topIndex = originalList.reduce((acc, node, index) => (ids.has(node.id) ? index : acc), -1);
+    // Anzahl der nicht ausgewählten Nodes vor der obersten Auswahl – das ist
+    // nach dem Entfernen der Auswahl der korrekte Einfügeindex.
+    insertAt = originalList.slice(0, topIndex + 1).filter((node) => !ids.has(node.id)).length;
+  } else {
+    const order = new Map<string, number>();
+    let index = 0;
+    walkNodes(page.children, (node) => {
+      order.set(node.id, index);
+      index += 1;
+    });
+    orderedIds = [...ids].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  }
+
+  for (const id of ids) {
+    const found = findListContaining(page.children, id);
+    if (found) found.list.splice(found.index, 1);
+  }
+
+  const children = orderedIds.map((id) => {
+    const node = nodeById.get(id)!;
+    const abs = absById.get(id)!;
+    node.x = abs.x - minX;
+    node.y = abs.y - minY;
+    return node;
+  });
+
+  const bounds = {
+    x: minX,
+    y: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
+  const frame = createNode("frame", {
+    name: options.name?.trim() || "Frame",
+    width: bounds.width,
+    height: bounds.height,
+    fills: [],
+    clipsContent: true,
+    children,
+  });
+  if (options.frameId) frame.id = options.frameId;
+
+  if (sameParent) {
+    const targetList = parent ? (parent.children ??= []) : page.children;
+    targetList.splice(Math.max(0, Math.min(insertAt, targetList.length)), 0, frame);
+    frame.x = bounds.x - parentAbs.x;
+    frame.y = bounds.y - parentAbs.y;
+  } else {
+    frame.x = bounds.x;
+    frame.y = bounds.y;
+    page.children.push(frame);
+  }
+
+  return frame.id;
+}
+
 export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument {
   const next = structuredClone(doc);
 
@@ -272,6 +444,11 @@ export function applyOp(doc: OpenFrameDocument, op: SceneOp): OpenFrameDocument 
       const [page] = next.pages.splice(from, 1);
       const at = Math.max(0, Math.min(op.index, next.pages.length));
       next.pages.splice(at, 0, page!);
+      break;
+    }
+
+    case "wrap_in_frame": {
+      wrapNodesInFrame(next, op.nodeIds, { frameId: op.frameId, name: op.name });
       break;
     }
 
