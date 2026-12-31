@@ -13,11 +13,12 @@ electronLanguages:
   - de
   - en-US
 
-# Nur die Electron-Hauptdatei landet in der App selbst.
+# Nur die Electron-Hauptdatei + Runtime-Dependencies (z. B. electron-updater) landen in der App.
 files:
   - main.cjs
   - preload.cjs
   - package.json
+  - node_modules/**/*
 
 # Server-Bundle + gebautes Frontend als Ressourcen (per OPENFRAME_*-Env verdrahtet).
 extraResources:
@@ -47,4 +48,8 @@ nsis:
 portable:
   artifactName: OpenFrame-Portable-${version}.${ext}
 
-publish: null
+# GitHub Releases als Update-Quelle (electron-updater). Der Release-Workflow lädt Assets separat hoch (--publish never).
+publish:
+  provider: github
+  owner: silasnetwin
+  repo: openframe

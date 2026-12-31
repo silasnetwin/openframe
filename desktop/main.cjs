@@ -199,6 +199,100 @@ function registerWindowIpc() {
   ipcMain.handle("window:is-maximized", () => Boolean(win()?.isMaximized()));
 }
 
+/* ------------------------------------------------------------------ */
+/* Auto-Updater (#45): prüft GitHub Releases auf neue Versionen.      */
+/* Funktioniert für signierte NSIS-Installationen; ohne Signatur      */
+/* (siehe #17) zeigt Windows ggf. SmartScreen.                        */
+/* ------------------------------------------------------------------ */
+let updaterState = { status: "idle", version: null, message: null };
+
+function sendUpdaterState() {
+  const win = BrowserWindow.getFocusedWindow() ?? mainWindow;
+  if (win && !win.isDestroyed()) win.webContents.send("update:state", updaterState);
+}
+
+function setupAutoUpdater() {
+  if (!packaged) {
+    appendLog("Auto-Updater: übersprungen (Dev-Modus).");
+    return;
+  }
+  let autoUpdater;
+  try {
+    ({ autoUpdater } = require("electron-updater"));
+  } catch (error) {
+    appendLog(`Auto-Updater nicht verfügbar: ${error?.message || error}`);
+    return;
+  }
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("checking-for-update", () => {
+    updaterState = { status: "checking", version: null, message: "Suche nach Updates…" };
+    sendUpdaterState();
+  });
+  autoUpdater.on("update-available", (info) => {
+    updaterState = { status: "available", version: info?.version ?? null, message: `Update ${info?.version ?? ""} wird geladen…` };
+    appendLog(`Update verfügbar: ${info?.version ?? "?"}`);
+    sendUpdaterState();
+  });
+  autoUpdater.on("update-not-available", () => {
+    updaterState = { status: "up-to-date", version: app.getVersion(), message: "OpenFrame ist aktuell." };
+    sendUpdaterState();
+  });
+  autoUpdater.on("download-progress", (p) => {
+    updaterState = { status: "downloading", version: updaterState.version, message: `Download: ${Math.round(p?.percent ?? 0)}%` };
+    sendUpdaterState();
+  });
+  autoUpdater.on("update-downloaded", (info) => {
+    updaterState = { status: "downloaded", version: info?.version ?? null, message: `Update ${info?.version ?? ""} bereit.` };
+    appendLog(`Update heruntergeladen: ${info?.version ?? "?"}`);
+    sendUpdaterState();
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow;
+    if (!win || win.isDestroyed()) return;
+    dialog.showMessageBox(win, {
+      type: "info",
+      title: "Update bereit",
+      message: `OpenFrame ${info?.version ?? ""} wurde heruntergeladen.`,
+      detail: "Jetzt neu starten, um das Update zu installieren?",
+      buttons: ["Jetzt neu starten", "Später"],
+      defaultId: 0,
+      cancelId: 1,
+    }).then(({ response }) => {
+      if (response === 0) autoUpdater.quitAndInstall();
+    }).catch(() => {});
+  });
+  autoUpdater.on("error", (error) => {
+    const msg = error?.message || String(error);
+    updaterState = { status: "error", version: null, message: msg };
+    appendLog(`Auto-Updater Fehler: ${msg}`);
+    sendUpdaterState();
+  });
+
+  ipcMain.handle("update:check", async () => {
+    try {
+      await autoUpdater.checkForUpdates();
+      return { ok: true };
+    } catch (error) {
+      const msg = error?.message || String(error);
+      updaterState = { status: "error", version: null, message: msg };
+      sendUpdaterState();
+      return { ok: false, error: msg };
+    }
+  });
+  ipcMain.handle("update:get-state", () => updaterState);
+  ipcMain.on("update:install", () => {
+    if (updaterState.status === "downloaded") autoUpdater.quitAndInstall();
+  });
+
+  // Initialer Check kurz nach Start (nicht blockierend).
+  setTimeout(() => {
+    autoUpdater.checkForUpdates().catch((error) => {
+      appendLog(`Auto-Updater initialer Check fehlgeschlagen: ${error?.message || error}`);
+    });
+  }, 5000);
+}
+
 function createWindow() {
   const savedState = loadWindowState();
   mainWindow = new BrowserWindow({
@@ -259,6 +353,43 @@ if (!gotLock) {
 
   void app.whenReady().then(async () => {
     registerWindowIpc();
+    setupAutoUpdater();
+    const template = [
+      {
+        label: "OpenFrame",
+        submenu: [
+          {
+            label: "Nach Updates suchen…",
+            click: async () => {
+              if (!packaged) {
+                dialog.showMessageBox({ type: "info", title: "Updates", message: "Auto-Updates sind nur in der installierten App aktiv." });
+                return;
+              }
+              try {
+                const { autoUpdater } = require("electron-updater");
+                const res = await autoUpdater.checkForUpdates();
+                if (!res?.updateInfo || res.updateInfo.version === app.getVersion()) {
+                  dialog.showMessageBox({ type: "info", title: "Updates", message: "OpenFrame ist aktuell.", detail: `Version ${app.getVersion()}` });
+                }
+              } catch (error) {
+                dialog.showErrorBox("Update-Prüfung fehlgeschlagen", error?.message || String(error));
+              }
+            },
+          },
+          { type: "separator" },
+          { role: "reload" },
+          { role: "forceReload" },
+          { role: "toggleDevTools" },
+          { type: "separator" },
+          { role: "quit", label: "Beenden" },
+        ],
+      },
+      { role: "editMenu", label: "Bearbeiten" },
+      { role: "viewMenu", label: "Ansicht" },
+      { role: "windowMenu", label: "Fenster" },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+
     const ok = await ensureServer();
     if (!ok) {
       dialog.showErrorBox(

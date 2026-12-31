@@ -22,6 +22,7 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - Visible `:focus-visible` accent ring and missing control labels (#51/#133/#158): layer rows carry `title`/`aria-label`, the collapse button exposes `aria-expanded`, switches and the HEX field have accessible names.
 - ZIP export (#122): export the current selection, the active page or all frames as a ZIP archive (respects the selected presets/formats and naming). 
 - Align/distribute actions (#8): align left/center/right/top/middle/bottom and distribute horizontally/vertically for multi-selection (context menu, undoable).
+- Desktop auto-updater (#45): packaged app checks GitHub Releases on startup, downloads updates in background, and offers restart-to-install; manual "Nach Updates suchen…" menu item and preload/IPC hooks included (NSIS update metadata `latest.yml` is published by the release workflow).
 
 ### Fixed
 - Headless `apply_ops` queue could silently drop operations requested while another task was running for the same project; the read-modify-write now runs through one serialized per-project lock in the storage layer (#31).

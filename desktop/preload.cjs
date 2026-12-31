@@ -12,4 +12,13 @@ contextBridge.exposeInMainWorld("openframeDesktop", {
     ipcRenderer.on("window:maximized-changed", listener);
     return () => ipcRenderer.removeListener("window:maximized-changed", listener);
   },
+  // Auto-Updater (#45)
+  checkForUpdates: () => ipcRenderer.invoke("update:check"),
+  getUpdateState: () => ipcRenderer.invoke("update:get-state"),
+  installUpdate: () => ipcRenderer.send("update:install"),
+  onUpdateState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("update:state", listener);
+    return () => ipcRenderer.removeListener("update:state", listener);
+  },
 });

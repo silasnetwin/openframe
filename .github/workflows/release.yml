@@ -81,3 +81,4 @@ jobs:
             desktop/release/OpenFrame-Setup-*.exe
             desktop/release/OpenFrame-Portable-*.exe
             desktop/release/*.blockmap
+            desktop/release/latest.yml
