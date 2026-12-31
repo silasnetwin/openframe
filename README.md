@@ -234,6 +234,7 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `rename_node` | Rename a single node without recreating it |
 | `delete_node` | Delete a node and all of its children |
 | `duplicate_node` | Duplicate a node incl. children with fresh IDs (offset 24 px, same parent) |
+| `convert_to_frame` | Wrap the given nodes into a new frame (single group converts in place; mirrors editor Ctrl+Alt+G) |
 | `move_node` | Move/reparent a node (`parentId` + `index`) |
 | `reorder_node` | Bring a node to front or send it to the back of its parent |
 | `add_page` | Add a page to the project |
@@ -241,7 +242,7 @@ Every project-scoped MCP tool returns a direct browser link, and the editor unde
 | `rename_page` | Rename a page |
 | `duplicate_page` | Duplicate a page incl. all nodes with fresh IDs |
 | `delete_page` | Delete a page (the last page cannot be deleted) |
-| `apply_ops` | Apply several scene operations (add/update/delete/move nodes, pages) atomically in one call – the efficient path for larger changes; `move_node` moves a node to another parent/index, `move_page` reorders pages |
+| `apply_ops` | Apply several scene operations (add/update/delete/move nodes, pages, `wrap_in_frame`) atomically in one call – the efficient path for larger changes; `move_node` moves a node to another parent/index, `move_page` reorders pages, `wrap_in_frame` wraps nodes into a frame |
 | `rename_project` | Rename a project |
 | `duplicate_project` | Duplicate a project |
 | `delete_project` | Move a project to the trash (restorable for 30 days, see below) |
@@ -324,7 +325,7 @@ Local JSON API served by `server/src/index.ts`. Errors always have the shape `{ 
 | POST | `/api/projects` | `{ name }` | Created document |
 | POST | `/api/projects/import` | OpenFrame document JSON | Imported document (new ID; `assertDocument` validates) |
 | GET | `/api/projects/:id` | – | Full document (404 if unknown; 400 with path if the file is corrupt) |
-| PUT | `/api/projects/:id` | Full document | `{ ok, project }` (atomic write with history snapshot) |
+| PUT | `/api/projects/:id` | Full document; optional `If-Match: "<revision>"` header (optimistic concurrency) | `{ ok, revision, project }` on success; `409 { code: "revision_conflict", revision, current }` when the base revision is stale (editor shows an adopt/overwrite dialog, MCP agents get a readable error and must reload). `If-Match: *` forces the write |
 | PATCH | `/api/projects/:id` | `{ name }` | `{ ok, project }` |
 | POST | `/api/projects/:id/duplicate` | `{ name? }` | Duplicated document |
 | DELETE | `/api/projects/:id` | – | `{ ok, trashed: true }` (soft-delete into `projects/.trash/`, 30-day retention) |

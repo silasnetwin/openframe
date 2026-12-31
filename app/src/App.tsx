@@ -8,6 +8,7 @@ import { LeftSidebar } from "./components/LeftSidebar";
 import { Canvas } from "./components/Canvas";
 import { Inspector } from "./components/Inspector";
 import { ContextMenu } from "./components/ContextMenu";
+import { ConflictDialog } from "./components/ConflictDialog";
 
 function BootScreen({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
@@ -112,6 +113,7 @@ export default function App() {
         <Inspector />
       </div>
       <ContextMenu />
+      <ConflictDialog />
     </div>
   );
 }

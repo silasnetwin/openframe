@@ -1,9 +1,22 @@
 import { create } from "zustand";
 import type { ExportPreset, OpenFrameDocument, ProjectSummary, SceneNode, SceneOp, Tool } from "@openframe/shared";
 import { applyOps, cloneNode, createId, createNode, findNode, findNodePath, getActivePage, nodeContains, walkNodes } from "@openframe/shared";
-import { api } from "../lib/api";
+import { api, ProjectConflictError } from "../lib/api";
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
+
+/** Ein erkannter Speicherkonflikt (#31) mit dem aktuellen Serverstand. */
+export interface ConflictState {
+  revision: number;
+  current: OpenFrameDocument;
+  message: string;
+}
+
+/** Ergebnis eines Speicherversuchs – der Live-Bridge-Pfad nutzt den Konfliktfall. */
+export type SaveNowResult =
+  | { status: "saved" | "skipped"; revision: number | null }
+  | { status: "conflict"; revision: number; current: OpenFrameDocument }
+  | { status: "error"; message: string };
 
 export interface ContextMenuState {
   x: number;
@@ -48,6 +61,15 @@ interface EditorState {
   saveError: string | null;
   /** Zeitpunkt des letzten erfolgreichen Speicherns (ISO) oder null. */
   lastSavedAt: string | null;
+  /**
+   * Letzte bekannte Server-Revision für die optimistische Sperre (#31).
+   * Wird beim Laden, nach erfolgreichem Speichern und bei 409 aktualisiert.
+   * Unabhängig von den Undo-Snapshots, damit Undo die Basis-Revision nicht
+   * zurückdreht.
+   */
+  baseRevision: number | null;
+  /** Aktiver Speicherkonflikt (409) – zeigt den Übernehmen/Überschreiben-Dialog. */
+  conflict: ConflictState | null;
   liveConnected: boolean;
   /** Geplantes Reconnect-Delay in ms (0 = verbunden/kein Versuch geplant, #55). */
   liveRetryInMs: number;
@@ -122,13 +144,23 @@ interface EditorState {
   undo: () => void;
   redo: () => void;
   applyRemoteOps: (ops: SceneOp[]) => OpenFrameDocument;
-  saveNow: () => Promise<void>;
+  saveNow: () => Promise<SaveNowResult>;
+  /** Konflikt auflösen (#31): Serverstand übernehmen oder lokale Version erzwingen. */
+  resolveConflict: (mode: "adopt" | "overwrite") => Promise<void>;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastHistoryKey = "";
 let lastHistoryAt = 0;
 let bootStarted = false;
+/**
+ * Serialisierte Speicherkette (#31): Alle PUTs (Autosave, Bridge, Wechsel,
+ * beforeunload) laufen hintereinander, damit nicht zwei PUTs mit derselben
+ * Basis-Revision einen falschen 409-Konflikt erzeugen.
+ */
+let saveChain: Promise<unknown> = Promise.resolve();
+/** Dokumentreferenz des letzten bestätigt gespeicherten Stands (Dirty-Check). */
+let savedDocRef: OpenFrameDocument | null = null;
 
 function scheduleSave(get: () => EditorState): void {
   if (saveTimer) clearTimeout(saveTimer);
@@ -366,6 +398,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   saveState: "idle",
   saveError: null,
   lastSavedAt: null,
+  baseRevision: 0,
+  conflict: null,
   liveConnected: false,
   liveRetryInMs: 0,
   focusNodeId: null,
@@ -464,6 +498,9 @@ export const useEditor = create<EditorState>((set, get) => ({
       future: [],
       editingTextId: null,
       saveState: "saved",
+      saveError: null,
+      baseRevision: typeof doc.revision === "number" && Number.isFinite(doc.revision) ? doc.revision : 0,
+      conflict: null,
       tool: "select",
       zoom: 1,
       pan: { x: 80, y: 80 },
@@ -473,6 +510,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       exportIncludeEffects: true,
       focusExportTick: 0,
     });
+    // Der geladene Stand entspricht dem Serverstand – nicht erneut PUTten.
+    savedDocRef = doc;
     const url = new URL(window.location.href);
     url.searchParams.set("project", doc.id);
     window.history.replaceState(window.history.state, "", url);
@@ -919,24 +958,84 @@ export const useEditor = create<EditorState>((set, get) => ({
     return next;
   },
 
-  saveNow: async () => {
+  saveNow: () => {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    const { doc, projectId } = get();
-    if (!doc || !projectId) return;
+    // Alle Aufrufer (Autosave, Bridge, Projektwechsel, beforeunload) reihen
+    // sich in dieselbe Kette ein – es gibt nie zwei parallele PUTs (#31).
+    const run = saveChain.then(async (): Promise<SaveNowResult> => {
+      const { doc, projectId, baseRevision, conflict } = get();
+      if (!doc || !projectId) return { status: "skipped", revision: baseRevision };
+      // Erst den Konflikt-Dialog entscheiden lassen – keine weiteren PUTs.
+      if (conflict) return { status: "conflict", revision: conflict.revision, current: conflict.current };
+      // Unveränderter Stand muss nicht erneut geschrieben werden.
+      if (doc === savedDocRef) return { status: "skipped", revision: baseRevision };
+
+      set({ saveState: "saving" });
+      try {
+        const result = await api.saveProject(projectId, doc, baseRevision);
+        savedDocRef = doc;
+        const revision = typeof result.revision === "number" ? result.revision : (baseRevision ?? 0);
+        if (get().doc === doc) {
+          set({ saveState: "saved", saveError: null, lastSavedAt: new Date().toISOString(), baseRevision: revision });
+        } else {
+          // Während des PUTs kamen weitere Edits: neue Basis merken und den
+          // neueren Stand zeitnah sichern.
+          set({ baseRevision: revision });
+          scheduleSave(get);
+        }
+        return { status: "saved", revision };
+      } catch (error) {
+        if (error instanceof ProjectConflictError) {
+          console.warn("[openframe] Speicherkonflikt (409)", error.revision);
+          set({
+            saveState: "error",
+            saveError: error.message,
+            baseRevision: error.revision,
+            conflict: { revision: error.revision, current: error.current, message: error.message },
+          });
+          return { status: "conflict", revision: error.revision, current: error.current };
+        }
+        console.error("[openframe] Speichern fehlgeschlagen", error);
+        const message =
+          error instanceof Error ? error.message : "Unbekannter Speicherfehler – läuft der OpenFrame-Server?";
+        set({ saveState: "error", saveError: message });
+        return { status: "error", message };
+      }
+    });
+    saveChain = run.catch(() => undefined);
+    return run;
+  },
+
+  resolveConflict: async (mode) => {
+    const { conflict, projectId, doc } = get();
+    if (!conflict || !projectId) return;
+
+    if (mode === "adopt") {
+      // Serverstand übernehmen: wie ein frisches Laden des Projekts.
+      get().openProject(conflict.current);
+      return;
+    }
+
+    // Eigene Version bewusst erzwingen (If-Match: *).
+    if (!doc) return;
     set({ saveState: "saving" });
     try {
-      await api.saveProject(projectId, doc);
-      if (get().doc === doc) set({ saveState: "saved", saveError: null, lastSavedAt: new Date().toISOString() });
-      else scheduleSave(get);
-    } catch (error) {
-      console.error("[openframe] Speichern fehlgeschlagen", error);
+      const result = await api.saveProject(projectId, doc, null, { force: true });
+      savedDocRef = doc;
       set({
-        saveState: "error",
-        saveError: error instanceof Error ? error.message : "Unbekannter Speicherfehler – läuft der OpenFrame-Server?",
+        conflict: null,
+        saveState: "saved",
+        saveError: null,
+        lastSavedAt: new Date().toISOString(),
+        baseRevision: typeof result.revision === "number" ? result.revision : conflict.revision + 1,
       });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Überschreiben fehlgeschlagen";
+      console.error("[openframe] Konflikt-Überschreiben fehlgeschlagen", error);
+      set({ saveState: "error", saveError: message });
     }
   },
 }));

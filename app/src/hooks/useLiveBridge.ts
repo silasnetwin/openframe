@@ -25,8 +25,16 @@ async function handleRequest(request: AgentRequest): Promise<unknown> {
   switch (request.kind) {
     case "apply_ops": {
       const document = state.applyRemoteOps(request.ops);
-      await useEditor.getState().saveNow();
-      return { document };
+      const save = await useEditor.getState().saveNow();
+      if (save.status === "conflict") {
+        // Dem Agenten einen lesbaren Fehler mit aktuellem Stand geben (#31):
+        // Der Editor zeigt parallel den Übernehmen/Überschreiben-Dialog.
+        throw new Error(
+          `Speicherkonflikt: Der Server führt Revision ${save.revision}, die Änderungen konnten nicht auf der veralteten Basis gespeichert werden. ` +
+            `Bitte mit get_document den aktuellen Stand laden, die Ops erneut anwenden und speichern. Der aktuelle Serverstand liegt im Editor-Konfliktdialog vor.`,
+        );
+      }
+      return { document, revision: save.status === "saved" ? save.revision : undefined };
     }
     case "get_document": {
       if (!state.doc) throw new Error("Kein Dokument geöffnet");
