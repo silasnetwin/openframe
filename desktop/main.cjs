@@ -211,9 +211,18 @@ function sendUpdaterState() {
   if (win && !win.isDestroyed()) win.webContents.send("update:state", updaterState);
 }
 
+function isPortableBuild() {
+  return Boolean(process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE);
+}
+
 function setupAutoUpdater() {
   if (!packaged) {
     appendLog("Auto-Updater: übersprungen (Dev-Modus).");
+    return;
+  }
+  if (isPortableBuild()) {
+    appendLog("Auto-Updater: übersprungen (portable Build). Bitte Release manuell herunterladen.");
+    updaterState = { status: "portable", version: app.getVersion(), message: "Portable Build: Updates bitte manuell herunterladen." };
     return;
   }
   let autoUpdater;
@@ -226,6 +235,7 @@ function setupAutoUpdater() {
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowDowngrade = false;
 
   autoUpdater.on("checking-for-update", () => {
     updaterState = { status: "checking", version: null, message: "Suche nach Updates…" };
@@ -236,8 +246,8 @@ function setupAutoUpdater() {
     appendLog(`Update verfügbar: ${info?.version ?? "?"}`);
     sendUpdaterState();
   });
-  autoUpdater.on("update-not-available", () => {
-    updaterState = { status: "up-to-date", version: app.getVersion(), message: "OpenFrame ist aktuell." };
+  autoUpdater.on("update-not-available", (info) => {
+    updaterState = { status: "up-to-date", version: info?.version ?? app.getVersion(), message: "OpenFrame ist aktuell." };
     sendUpdaterState();
   });
   autoUpdater.on("download-progress", (p) => {
@@ -271,8 +281,8 @@ function setupAutoUpdater() {
 
   ipcMain.handle("update:check", async () => {
     try {
-      await autoUpdater.checkForUpdates();
-      return { ok: true };
+      const result = await autoUpdater.checkForUpdates();
+      return { ok: true, version: result?.updateInfo?.version ?? null };
     } catch (error) {
       const msg = error?.message || String(error);
       updaterState = { status: "error", version: null, message: msg };
@@ -365,12 +375,18 @@ if (!gotLock) {
                 dialog.showMessageBox({ type: "info", title: "Updates", message: "Auto-Updates sind nur in der installierten App aktiv." });
                 return;
               }
+              if (isPortableBuild()) {
+                dialog.showMessageBox({ type: "info", title: "Updates", message: "Portable Build: Auto-Update ist nicht verfügbar.", detail: "Bitte lade die neue Version manuell von GitHub Releases herunter." });
+                return;
+              }
               try {
                 const { autoUpdater } = require("electron-updater");
                 const res = await autoUpdater.checkForUpdates();
-                if (!res?.updateInfo || res.updateInfo.version === app.getVersion()) {
+                const latest = res?.updateInfo?.version;
+                if (!latest || latest === app.getVersion()) {
                   dialog.showMessageBox({ type: "info", title: "Updates", message: "OpenFrame ist aktuell.", detail: `Version ${app.getVersion()}` });
                 }
+                // Wenn ein Update verfügbar ist, kümmern sich die autoUpdater-Events um Download/Prompt.
               } catch (error) {
                 dialog.showErrorBox("Update-Prüfung fehlgeschlagen", error?.message || String(error));
               }
