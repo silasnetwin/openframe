@@ -164,3 +164,45 @@ describe("SVG metadata (#97)", () => {
     expect(svg).not.toContain("<b>");
   });
 });
+
+describe("node appearance (#69 #71 #73)", () => {
+  it("rendert blendMode als mix-blend-mode (#69)", () => {
+    const rect = createNode("rectangle", { width: 40, height: 40, blendMode: "multiply" });
+    const { svg } = renderNodeSvg(rect, { scale: 1 });
+    expect(svg).toContain('mix-blend-mode:multiply');
+  });
+
+  it("gibt bei normalem blendMode keinen Style aus", () => {
+    const rect = createNode("rectangle", { width: 40, height: 40, blendMode: "normal" });
+    const { svg } = renderNodeSvg(rect, { scale: 1 });
+    expect(svg).not.toContain("mix-blend-mode");
+  });
+
+  it("rendert Flip als negative Skalierung um die Mitte (#71)", () => {
+    const rect = createNode("rectangle", { width: 100, height: 60, flipH: true });
+    const { svg } = renderNodeSvg(rect, { scale: 1 });
+    expect(svg).toContain("scale(-1 1)");
+    expect(svg).toContain("translate(50 30)");
+  });
+
+  it("rendert Strichmuster, Endkappen und Ecken (#73)", () => {
+    const rect = createNode("rectangle", {
+      width: 80,
+      height: 40,
+      strokes: [
+        {
+          paint: { type: "solid", color: "#000000" },
+          width: 2,
+          align: "center",
+          dash: [6, 4],
+          linecap: "round",
+          linejoin: "miter",
+        },
+      ],
+    });
+    const { svg } = renderNodeSvg(rect, { scale: 1 });
+    expect(svg).toContain('stroke-dasharray="6 4"');
+    expect(svg).toContain('stroke-linecap="round"');
+    expect(svg).toContain('stroke-linejoin="miter"');
+  });
+});

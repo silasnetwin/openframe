@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Bounds, EffectType, Paint, SceneNode } from "@openframe/shared";
+import type { Bounds, BlendMode, EffectType, Paint, SceneNode, Stroke, StrokeLinecap, StrokeLinejoin } from "@openframe/shared";
 import { allRadius, createEffect, createNode, findNode, getActivePage, isUniformRadius, nodeBoundsById, unionBounds } from "@openframe/shared";
 import {
   AlignCenter,
@@ -8,6 +8,8 @@ import {
   Circle,
   Copy,
   CornerDownRight,
+  FlipHorizontal2,
+  FlipVertical2,
   Frame,
   Image as ImageIcon,
   Layers,
@@ -61,6 +63,39 @@ const FRAME_PRESETS: Array<{ group: string; items: Array<{ name: string; width: 
     ],
   },
 ];
+
+const BLEND_OPTIONS: Array<{ value: BlendMode; label: string }> = [
+  { value: "normal", label: "Mischmodus: Normal" },
+  { value: "multiply", label: "Multiplizieren" },
+  { value: "screen", label: "Negativ multiplizieren" },
+  { value: "overlay", label: "Ineinander kopieren" },
+  { value: "darken", label: "Abdunkeln" },
+  { value: "lighten", label: "Aufhellen" },
+  { value: "color-dodge", label: "Abwedeln" },
+  { value: "color-burn", label: "Nachbelichten" },
+  { value: "hard-light", label: "Hartes Licht" },
+  { value: "soft-light", label: "Weiches Licht" },
+  { value: "difference", label: "Differenz" },
+  { value: "exclusion", label: "Ausschluss" },
+  { value: "hue", label: "Farbton" },
+  { value: "saturation", label: "Sättigung" },
+  { value: "color", label: "Farbe" },
+  { value: "luminosity", label: "Luminanz" },
+];
+
+const DASH_PRESETS: Record<string, number[] | null> = {
+  solid: null,
+  dash: [7, 5],
+  dot: [1, 4],
+  long: [13, 6],
+};
+
+function dashPresetKey(dash?: number[] | null): string {
+  if (!dash?.length) return "solid";
+  if (dash[0]! <= 2) return "dot";
+  if (dash[0]! >= 10) return "long";
+  return "dash";
+}
 
 const FONT_FAMILIES = [
   "Segoe UI",
@@ -334,6 +369,8 @@ function NodeInspector({ node }: { node: SceneNode }) {
 
   const setStrokePaint = (index: number, paint: Paint) =>
     set({ strokes: node.strokes.map((s, i) => (i === index ? { ...s, paint } : s)) });
+  const updateStroke = (index: number, patch: Partial<Stroke>) =>
+    set({ strokes: node.strokes.map((s, i) => (i === index ? { ...s, ...patch } : s)) });
   const addStroke = () => set({ strokes: [...node.strokes, { paint: { type: "solid", color: "#a78bfa" }, width: 1, align: "inside" }] });
   const addEffect = (type: EffectType) => set({ effects: [...node.effects, createEffect(type)] });
 
@@ -411,6 +448,40 @@ function NodeInspector({ node }: { node: SceneNode }) {
             min={0}
             max={100}
             suffix="%"
+          />
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => set({ flipH: !node.flipH })}
+            aria-pressed={!!node.flipH}
+            title="Horizontal spiegeln (#71)"
+            className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+              node.flipH
+                ? "border-accent/60 bg-accent-soft text-accent"
+                : "border-line bg-panel-2 text-muted hover:text-text"
+            }`}
+          >
+            <FlipHorizontal2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ flipV: !node.flipV })}
+            aria-pressed={!!node.flipV}
+            title="Vertikal spiegeln (#71)"
+            className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+              node.flipV
+                ? "border-accent/60 bg-accent-soft text-accent"
+                : "border-line bg-panel-2 text-muted hover:text-text"
+            }`}
+          >
+            <FlipVertical2 className="h-3.5 w-3.5" />
+          </button>
+          <SelectInput
+            value={node.blendMode ?? "normal"}
+            onChange={(blendMode) => set({ blendMode })}
+            options={BLEND_OPTIONS}
+            className="min-w-0 flex-1"
           />
         </div>
       </Section>
@@ -543,6 +614,38 @@ function NodeInspector({ node }: { node: SceneNode }) {
                   className="flex-1"
                 />
               </div>
+              <div className="flex items-center gap-1.5">
+                <SelectInput
+                  value={dashPresetKey(stroke.dash)}
+                  onChange={(key) => updateStroke(index, { dash: DASH_PRESETS[key] ?? null })}
+                  options={[
+                    { value: "solid", label: "Linie: Durchgezogen" },
+                    { value: "dash", label: "Linie: Gestrichelt" },
+                    { value: "dot", label: "Linie: Gepunktet" },
+                    { value: "long", label: "Linie: Langstrich" },
+                  ]}
+                  className="min-w-0 flex-1"
+                />
+                <SelectInput
+                  value={stroke.linecap ?? "butt"}
+                  onChange={(linecap) => updateStroke(index, { linecap: linecap as StrokeLinecap })}
+                  options={[
+                    { value: "butt", label: "Ende: Flach" },
+                    { value: "round", label: "Ende: Rund" },
+                    { value: "square", label: "Ende: Quadrat" },
+                  ]}
+                  className="w-[104px] shrink-0"
+                />
+              </div>
+              <SelectInput
+                value={stroke.linejoin ?? "round"}
+                onChange={(linejoin) => updateStroke(index, { linejoin: linejoin as StrokeLinejoin })}
+                options={[
+                  { value: "round", label: "Ecken: Rund" },
+                  { value: "miter", label: "Ecken: Spitz" },
+                  { value: "bevel", label: "Ecken: Abgeflacht" },
+                ]}
+              />
               <PaintEditor
                 paint={stroke.paint}
                 onChange={(paint) => setStrokePaint(index, paint)}

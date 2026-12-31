@@ -90,10 +90,26 @@ function rotationMatrix(angle: number, cx: number, cy: number): Matrix {
   );
 }
 
+/** Spiegelung um die Node-Mitte als Matrix (#71). */
+function flipMatrix(node: SceneNode): Matrix {
+  const sx = node.flipH ? -1 : 1;
+  const sy = node.flipV ? -1 : 1;
+  const aroundCenter = multiplyMatrices(
+    { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 },
+    translateMatrix(-node.width / 2, -node.height / 2),
+  );
+  return multiplyMatrices(translateMatrix(node.width / 2, node.height / 2), aroundCenter);
+}
+
 function nodeMatrix(node: SceneNode): Matrix {
-  const base = translateMatrix(node.x, node.y);
-  if (!node.rotation) return base;
-  return multiplyMatrices(base, rotationMatrix(node.rotation, node.width / 2, node.height / 2));
+  let matrix = translateMatrix(node.x, node.y);
+  if (node.rotation) {
+    matrix = multiplyMatrices(matrix, rotationMatrix(node.rotation, node.width / 2, node.height / 2));
+  }
+  if (node.flipH || node.flipV) {
+    matrix = multiplyMatrices(matrix, flipMatrix(node));
+  }
+  return matrix;
 }
 
 function invertMatrix(m: Matrix): Matrix {
@@ -248,7 +264,15 @@ function renderFills(node: SceneNode, ctx: RenderCtx): string {
 
 function strokeAttrs(stroke: Stroke, ctx: RenderCtx, widthMultiplier: number): string {
   const { markup, opacity } = paintToAttr(stroke.paint, ctx, "stroke");
-  return `${markup} stroke-opacity="${num(opacity)}" stroke-width="${num(Math.max(0, stroke.width) * widthMultiplier)}" fill="none" stroke-linejoin="round"`;
+  // Bisheriges Verhalten (runde Ecken) als Default beibehalten, damit
+  // Bestandsdokumente/Snapshots unverändert bleiben (#73).
+  const linejoin = stroke.linejoin ?? "round";
+  const linecap = stroke.linecap ? ` stroke-linecap="${stroke.linecap}"` : "";
+  const dash =
+    Array.isArray(stroke.dash) && stroke.dash.some((value) => Number.isFinite(value) && value > 0)
+      ? ` stroke-dasharray="${stroke.dash.map((value) => num(Math.max(0, value))).join(" ")}"`
+      : "";
+  return `${markup} stroke-opacity="${num(opacity)}" stroke-width="${num(Math.max(0, stroke.width) * widthMultiplier)}" fill="none" stroke-linejoin="${linejoin}"${linecap}${dash}`;
 }
 
 function buildFilter(effects: Effect[], ctx: RenderCtx): string | null {
@@ -471,12 +495,23 @@ export function renderNode(node: SceneNode, ctx: RenderCtx): string {
   ctx.matrix = multiplyMatrices(prevMatrix, nodeMatrix(node));
 
   try {
+    // Reihenfolge: Position → Rotation um die Mitte → Spiegelung um die Mitte.
+    // Die Flip-Transformation wird zuerst auf lokale Punkte angewendet (#71).
+    const flipTransform =
+      node.flipH || node.flipV
+        ? ` translate(${num(node.width / 2)} ${num(node.height / 2)}) scale(${node.flipH ? -1 : 1} ${
+            node.flipV ? -1 : 1
+          }) translate(${num(-node.width / 2)} ${num(-node.height / 2)})`
+        : "";
     const transform =
       `translate(${num(node.x)} ${num(node.y)})` +
-      (node.rotation ? ` rotate(${num(node.rotation)} ${num(node.width / 2)} ${num(node.height / 2)})` : "");
+      (node.rotation ? ` rotate(${num(node.rotation)} ${num(node.width / 2)} ${num(node.height / 2)})` : "") +
+      flipTransform;
 
     const filterId = buildFilter(node.effects, ctx);
     const opacity = node.opacity < 1 ? ` opacity="${num(node.opacity)}"` : "";
+    const blend =
+      node.blendMode && node.blendMode !== "normal" ? ` style="mix-blend-mode:${node.blendMode}"` : "";
     const parts: string[] = [];
 
     // Glass-Ebene: hinter der Node-Geometrie, damit Kinder/Textlinien
@@ -565,7 +600,7 @@ export function renderNode(node: SceneNode, ctx: RenderCtx): string {
     }
 
     const content = filterId ? `<g filter="url(#${filterId})">${parts.join("")}</g>` : parts.join("");
-    const result = `<g transform="${transform}"${opacity}>${glass}${content}</g>`;
+    const result = `<g transform="${transform}"${opacity}${blend}>${glass}${content}</g>`;
 
     if (ctx.trackBackground) {
       // Alle während dieser Node gezeichneten Ebenen zu einem komponierten

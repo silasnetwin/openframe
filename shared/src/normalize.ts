@@ -64,11 +64,21 @@ export function normalizeStroke(input: unknown): Stroke {
   }
   const o = (input ?? {}) as Record<string, unknown>;
   const align = o.align === "center" || o.align === "outside" ? o.align : "inside";
+  const linecap = o.linecap === "round" || o.linecap === "square" || o.linecap === "butt" ? o.linecap : undefined;
+  const linejoin = o.linejoin === "round" || o.linejoin === "bevel" || o.linejoin === "miter" ? o.linejoin : undefined;
+  let dash: number[] | undefined;
+  if (Array.isArray(o.dash)) {
+    const parsed = o.dash.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0);
+    if (parsed.some((value) => value > 0)) dash = parsed;
+  }
   return {
     paint: normalizePaint(o.paint ?? o, { type: "solid", color: "#ffffff" }),
     width: Math.max(0, num(o.width, 1)),
     align,
     visible: o.visible === undefined ? undefined : Boolean(o.visible),
+    ...(linecap ? { linecap } : {}),
+    ...(linejoin ? { linejoin } : {}),
+    ...(dash ? { dash } : {}),
   };
 }
 

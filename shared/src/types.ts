@@ -71,13 +71,40 @@ export type PaintType = Paint["type"];
 /* ------------------------------------------------------------------ */
 
 export type StrokeAlign = "inside" | "center" | "outside";
+export type StrokeLinecap = "butt" | "round" | "square";
+export type StrokeLinejoin = "miter" | "round" | "bevel";
 
 export interface Stroke {
   paint: Paint;
   width: number;
   align: StrokeAlign;
   visible?: boolean;
+  /** Strichmuster als Folge von Strich-/Lückenlängen (#73), z. B. [6, 4]. */
+  dash?: number[] | null;
+  /** Endkappenform (#73). */
+  linecap?: StrokeLinecap;
+  /** Verbindungsform an Ecken (#73). */
+  linejoin?: StrokeLinejoin;
 }
+
+/** CSS/SVG-Mischmodi für Nodes (#69). */
+export type BlendMode =
+  | "normal"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "color-burn"
+  | "hard-light"
+  | "soft-light"
+  | "difference"
+  | "exclusion"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
 
 /* ------------------------------------------------------------------ */
 /* Eckenradien                                                         */
@@ -194,6 +221,11 @@ export interface SceneNode {
   /** Grad, Drehung um die Mitte */
   rotation: number;
   opacity: number;
+  /** Mischmodus der Node gegenüber den darunterliegenden Ebenen (#69). */
+  blendMode?: BlendMode;
+  /** Horizontale/vertikale Spiegelung um die Node-Mitte (#71). */
+  flipH?: boolean;
+  flipV?: boolean;
 
   visible: boolean;
   locked: boolean;
