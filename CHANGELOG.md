@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.0
+
+
 All notable changes to OpenFrame are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Release binaries are
 attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/openframe/releases).
