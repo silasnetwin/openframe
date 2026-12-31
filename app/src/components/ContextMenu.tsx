@@ -8,6 +8,7 @@ import {
   Copy,
   CopyPlus,
   Download,
+  FileCode,
   Eye,
   EyeOff,
   Focus,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 import { findNode, getActivePage } from "@openframe/shared";
 import { useEditor } from "../store/editor";
-import { copyTargetAsPng, exportTargetKey, resolveExportTarget } from "../lib/export";
+import { copyTargetAsPng, copyTargetAsSvg, exportTargetKey, resolveExportTarget } from "../lib/export";
 import { insertImageFiles } from "../lib/imageInsert";
 
 interface MenuItem {
@@ -244,6 +245,25 @@ export function ContextMenu() {
             scale: 2,
             includeEffects: state.exportIncludeEffects,
           }).catch((error) => console.error("[openframe] PNG in Zwischenablage kopieren fehlgeschlagen", error));
+        },
+      },
+      {
+        label: "Als SVG kopieren",
+        icon: icon(<FileCode className="h-3 w-3" />),
+        onSelect: () => {
+          const liveDoc = useEditor.getState().doc;
+          void copyTargetAsSvg(resolved.target, {
+            includeEffects: state.exportIncludeEffects,
+            metadata: liveDoc
+              ? {
+                  title: resolved.target.name,
+                  description: liveDoc.name,
+                  createdAt: liveDoc.createdAt,
+                  updatedAt: liveDoc.updatedAt,
+                  generator: "OpenFrame",
+                }
+              : undefined,
+          }).catch((error) => console.error("[openframe] SVG in Zwischenablage kopieren fehlgeschlagen", error));
         },
       },
       {

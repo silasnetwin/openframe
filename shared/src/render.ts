@@ -604,6 +604,25 @@ export interface RenderedSvg {
   pixelHeight: number;
 }
 
+/**
+ * Optionale Dokument-Metadaten für den SVG-Export (#97). Alle Felder sind
+ * optional; nur gesetzte Werte werden ausgegeben.
+ */
+export interface SvgMetadata {
+  /** Titel des exportierten Artefakts (üblicherweise Frame-/Seitenname). */
+  title?: string;
+  /** Beschreibung (üblicherweise der Dokumentname). */
+  description?: string;
+  /** Autor des Dokuments, falls gepflegt. */
+  author?: string;
+  /** Erstellungszeitpunkt (ISO 8601). */
+  createdAt?: string;
+  /** Letzte Änderung (ISO 8601). */
+  updatedAt?: string;
+  /** Name des erzeugenden Programms (Standard: OpenFrame). */
+  generator?: string;
+}
+
 export interface RenderExportOptions {
   scale?: number;
   /** Zusätzliches gleichmäßiges Padding außen herum. */
@@ -612,6 +631,44 @@ export interface RenderExportOptions {
   includeEffects?: boolean;
   background?: string;
   measureText?: TextMeasurer;
+  /** Optionale SVG-Metadaten (#97); ohne Angabe bleibt die Ausgabe unverändert. */
+  metadata?: SvgMetadata;
+}
+
+/**
+ * Erzeugt die zugänglichen `<title>`/`<desc>`-Elemente plus einen
+ * RDF-/Dublin-Core-Metadatenblock für den SVG-Export (#97).
+ */
+function metadataHead(metadata?: SvgMetadata): string {
+  if (!metadata) return "";
+  const title = metadata.title?.trim();
+  const description = metadata.description?.trim();
+  const author = metadata.author?.trim();
+  const created = metadata.createdAt?.trim();
+  const modified = metadata.updatedAt?.trim();
+  const generator = metadata.generator?.trim() || "OpenFrame";
+
+  const titleEl = title ? `<title>${escapeXml(title)}</title>` : "";
+  const descEl = description ? `<desc>${escapeXml(description)}</desc>` : "";
+
+  const fields: string[] = [];
+  if (title) fields.push(`<dc:title>${escapeXml(title)}</dc:title>`);
+  if (description) fields.push(`<dc:description>${escapeXml(description)}</dc:description>`);
+  if (author) fields.push(`<dc:creator>${escapeXml(author)}</dc:creator>`);
+  if (created) fields.push(`<dcterms:created>${escapeXml(created)}</dcterms:created>`);
+  if (modified) fields.push(`<dcterms:modified>${escapeXml(modified)}</dcterms:modified>`);
+  fields.push(`<xmp:CreatorTool>${escapeXml(generator)}</xmp:CreatorTool>`);
+
+  const metadataEl =
+    `<metadata>` +
+    `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" ` +
+    `xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
+    `xmlns:dcterms="http://purl.org/dc/terms/" ` +
+    `xmlns:xmp="http://ns.adobe.com/xap/1.0/">` +
+    `<rdf:Description>${fields.join("")}</rdf:Description>` +
+    `</rdf:RDF></metadata>`;
+
+  return `${titleEl}${descEl}${metadataEl}`;
 }
 
 function pixelSize(bounds: Bounds, scale: number): { pixelWidth: number; pixelHeight: number } {
@@ -627,15 +684,18 @@ function buildExportSvg(
   bounds: Bounds,
   scale: number,
   background?: string,
+  metadata?: SvgMetadata,
 ): RenderedSvg {
   const { pixelWidth, pixelHeight } = pixelSize(bounds, scale);
   const bg = background
     ? `<rect x="${num(bounds.x)}" y="${num(bounds.y)}" width="${num(bounds.width)}" height="${num(bounds.height)}" fill="${escapeXml(background)}"/>`
     : "";
+  // Titel/Beschreibung/Metadaten stehen direkt am Anfang des SVG-Baums (#97).
+  const head = metadataHead(metadata);
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${pixelWidth}" height="${pixelHeight}" ` +
     `viewBox="${num(bounds.x)} ${num(bounds.y)} ${num(bounds.width)} ${num(bounds.height)}">` +
-    `<defs>${ctx.defs.join("")}</defs>${bg}${body}</svg>`;
+    `${head}<defs>${ctx.defs.join("")}</defs>${bg}${body}</svg>`;
   return {
     svg,
     width: bounds.width,
@@ -656,7 +716,7 @@ export function renderNodeSvg(node: SceneNode, opts: RenderExportOptions = {}): 
   const ctx = createCtx("exp", false, opts.measureText, true);
   const clone: SceneNode = { ...node, x: 0, y: 0 };
   const body = renderNode(clone, ctx);
-  return buildExportSvg(ctx, body, bounds, scale, opts.background);
+  return buildExportSvg(ctx, body, bounds, scale, opts.background, opts.metadata);
 }
 
 export function renderNodesSvg(nodes: SceneNode[], opts: RenderExportOptions = {}): RenderedSvg {
@@ -670,7 +730,7 @@ export function renderNodesSvg(nodes: SceneNode[], opts: RenderExportOptions = {
     };
   const ctx = createCtx("sel", false, opts.measureText, true);
   const body = nodes.map((node) => renderNode(node, ctx)).join("");
-  return buildExportSvg(ctx, body, bounds, scale, opts.background);
+  return buildExportSvg(ctx, body, bounds, scale, opts.background, opts.metadata);
 }
 
 export function renderPageSvg(page: Page, opts: RenderExportOptions = {}): RenderedSvg {
@@ -685,5 +745,5 @@ export function renderPageSvg(page: Page, opts: RenderExportOptions = {}): Rende
     };
   const ctx = createCtx("pg", false, opts.measureText, true);
   const body = page.children.map((node) => renderNode(node, ctx)).join("");
-  return buildExportSvg(ctx, body, bounds, scale, opts.background);
+  return buildExportSvg(ctx, body, bounds, scale, opts.background, opts.metadata);
 }

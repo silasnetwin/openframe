@@ -226,13 +226,25 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Switch({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+export function Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  /** Optionaler zugänglicher Name (#51). */
+  label?: string;
+}) {
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      title={label}
       onClick={() => onChange(!checked)}
-      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${checked ? "bg-accent-strong" : "bg-panel-3"}`}
+      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${checked ? "bg-accent-strong" : "bg-panel-3"}`}
     >
       <span
         className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${checked ? "left-3.5" : "left-0.5"}`}

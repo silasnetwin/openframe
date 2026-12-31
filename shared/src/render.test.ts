@@ -124,3 +124,43 @@ describe("normalize", () => {
     expect(node.fills[0]).toEqual({ type: "solid", color: "#00ff00" });
   });
 });
+
+describe("SVG metadata (#97)", () => {
+  it("bettet Titel, Beschreibung, Autor, Daten und Generator ein", () => {
+    const frame = createNode("frame", { name: "Hero", width: 120, height: 80 });
+    const { svg } = renderNodeSvg(frame, {
+      scale: 1,
+      metadata: {
+        title: "Hero",
+        description: "Mein Projekt",
+        author: "Silas",
+        createdAt: "2026-12-31T10:00:00.000Z",
+        updatedAt: "2026-12-31T12:00:00.000Z",
+      },
+    });
+    expect(svg).toContain("<title>Hero</title>");
+    expect(svg).toContain("<desc>Mein Projekt</desc>");
+    expect(svg).toContain("<metadata>");
+    expect(svg).toContain("<dc:creator>Silas</dc:creator>");
+    expect(svg).toContain("<dcterms:created>2026-12-31T10:00:00.000Z</dcterms:created>");
+    expect(svg).toContain("<dcterms:modified>2026-12-31T12:00:00.000Z</dcterms:modified>");
+    expect(svg).toContain("<xmp:CreatorTool>OpenFrame</xmp:CreatorTool>");
+    // Titel/Metadaten müssen vor den Defs stehen (zugänglicher SVG-Baum).
+    expect(svg.indexOf("<title>")).toBeLessThan(svg.indexOf("<defs>"));
+  });
+
+  it("gibt ohne Metadaten keine title/desc/metadata-Elemente aus (Snapshot-stabil)", () => {
+    const frame = createNode("frame", { name: "Nackt", width: 40, height: 40 });
+    const { svg } = renderNodeSvg(frame, { scale: 1 });
+    expect(svg).not.toContain("<title");
+    expect(svg).not.toContain("<desc");
+    expect(svg).not.toContain("<metadata");
+  });
+
+  it("escaped Metadaten-Sonderzeichen", () => {
+    const frame = createNode("frame", { width: 10, height: 10 });
+    const { svg } = renderNodeSvg(frame, { metadata: { title: "<b>&\"" } });
+    expect(svg).toContain("&lt;b&gt;&amp;&quot;");
+    expect(svg).not.toContain("<b>");
+  });
+});

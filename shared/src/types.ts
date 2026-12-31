@@ -16,6 +16,8 @@ export interface ExportPreset {
   scale: number;
   format: ExportFormat;
   previewOpen?: boolean;
+  /** Raster-Qualität 0..1 für verlustbehaftete Formate (JPG/WEBP, #128). */
+  quality?: number;
 }
 
 export interface Vec2 {

@@ -230,7 +230,17 @@ export class Hub {
         const doc: OpenFrameDocument = await readProject(request.projectId);
         const frame = findNodeInDocument(doc, request.frameId);
         if (!frame) throw new Error(`Frame ${request.frameId} nicht gefunden`);
-        const rendered = renderNodeSvg(frame, { scale: request.scale ?? 2 });
+        const rendered = renderNodeSvg(frame, {
+          scale: request.scale ?? 2,
+          // Dokument-Metadaten auch im headless/MCP-SVG-Export (#97).
+          metadata: {
+            title: frame.name,
+            description: doc.name,
+            createdAt: doc.createdAt,
+            updatedAt: doc.updatedAt,
+            generator: "OpenFrame MCP",
+          },
+        });
         return { svg: rendered.svg, width: rendered.width, height: rendered.height, name: frame.name };
       }
 

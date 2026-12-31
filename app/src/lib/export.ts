@@ -16,6 +16,7 @@ import {
   renderNodeSvg,
   renderNodesSvg,
   renderPageSvg,
+  type SvgMetadata,
 } from "@openframe/shared";
 import { api } from "./api";
 import { measureTextInBrowser } from "./text";
@@ -391,6 +392,7 @@ export interface BuildSvgOptions {
   includeEffects?: boolean;
   padding?: number;
   background?: string;
+  metadata?: SvgMetadata;
 }
 
 interface BuiltSvg {
@@ -411,6 +413,7 @@ async function buildTargetSvg(target: ExportTarget, opts: BuildSvgOptions = {}):
     includeEffects,
     padding,
     background: opts.background,
+    metadata: opts.metadata,
     measureText: measureTextInBrowser,
   };
 
@@ -612,13 +615,14 @@ const FORMAT_EXT: Record<ExportFormat, string> = {
 
 export async function createExportArtifact(
   target: ExportTarget,
-  preset: Pick<ExportPreset, "scale" | "format">,
+  preset: Pick<ExportPreset, "scale" | "format" | "quality">,
   includeEffects = true,
+  metadata?: SvgMetadata,
 ): Promise<ExportArtifact> {
   const format = preset.format;
   const scale = preset.scale;
   const background = format === "JPG" ? "#ffffff" : undefined;
-  const built = await buildTargetSvg(target, { scale, includeEffects, background });
+  const built = await buildTargetSvg(target, { scale, includeEffects, background, metadata });
   const base = `${slugify(target.name)}@${scale}x`;
   const filename = `${base}.${FORMAT_EXT[format]}`;
 
@@ -649,7 +653,14 @@ export async function createExportArtifact(
   }
 
   const mime = format === "PNG" ? "image/png" : format === "JPG" ? "image/jpeg" : "image/webp";
-  const quality = format === "PNG" ? undefined : format === "JPG" ? 0.92 : 0.95;
+  // Qualität aus der Vorgabe (#128); sinnvolle Format-Defaults beibehalten.
+  const fallbackQuality = format === "JPG" ? 0.92 : 0.95;
+  const quality =
+    format === "PNG"
+      ? undefined
+      : typeof preset.quality === "number" && Number.isFinite(preset.quality)
+        ? Math.min(1, Math.max(0.1, preset.quality))
+        : fallbackQuality;
   const raster = await rasterizeSvg(built.svg, {
     mime,
     quality,
@@ -692,6 +703,38 @@ export async function copyTargetAsPng(target: ExportTarget, opts: { scale?: numb
     const item = new ClipboardItem({ "image/png": blob });
     await navigator.clipboard.write([item]);
   }
+}
+
+/**
+ * Kopiert das Ziel als SVG in die Zwischenablage (#83). Es werden sowohl
+ * das SVG-Bild (image/svg+xml) als auch der SVG-Quelltext (text/plain)
+ * angeboten; Browser ohne SVG-Clipboard-Unterstützung erhalten den Quelltext.
+ */
+export async function copyTargetAsSvg(
+  target: ExportTarget,
+  opts: { includeEffects?: boolean; metadata?: SvgMetadata } = {},
+): Promise<void> {
+  const built = await buildTargetSvg(target, {
+    scale: 2,
+    includeEffects: opts.includeEffects ?? true,
+    metadata: opts.metadata,
+  });
+  if (typeof navigator === "undefined" || !navigator.clipboard) {
+    throw new Error("Zwischenablage wird von diesem Browser nicht unterstützt.");
+  }
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+    try {
+      const item = new ClipboardItem({
+        "image/svg+xml": new Blob([built.svg], { type: "image/svg+xml" }),
+        "text/plain": new Blob([built.svg], { type: "text/plain" }),
+      });
+      await navigator.clipboard.write([item]);
+      return;
+    } catch {
+      /* Manche Browser verweigern image/svg+xml – dann Quelltext kopieren. */
+    }
+  }
+  await navigator.clipboard.writeText(built.svg);
 }
 
 export function exportDocumentJson(doc: OpenFrameDocument): void {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { ExportFormat, ExportPreset } from "@openframe/shared";
+import type { ExportFormat, ExportPreset, SvgMetadata } from "@openframe/shared";
 import { AlertCircle, Check, Download, Eye, EyeOff, Loader2, Plus, X } from "lucide-react";
 import { useEditor } from "../../store/editor";
 import {
@@ -10,7 +10,7 @@ import {
   resolveExportTarget,
   type ExportTarget,
 } from "../../lib/export";
-import { Section, Segmented, SelectInput } from "./Controls";
+import { Section, Segmented, SelectInput, Switch } from "./Controls";
 
 const SCALES = [0.5, 1, 1.5, 2, 3, 4] as const;
 const FORMATS: ExportFormat[] = ["PNG", "SVG", "JPG", "WEBP", "ICO"];
@@ -26,11 +26,13 @@ function PreviewThumb({
   target,
   preset,
   includeEffects,
+  metadata,
   depKey,
 }: {
   target: ExportTarget;
   preset: ExportPreset;
   includeEffects: boolean;
+  metadata?: SvgMetadata;
   depKey: string;
 }) {
   const [state, setState] = useState<
@@ -42,7 +44,7 @@ function PreviewThumb({
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    createExportArtifact(target, preset, includeEffects)
+    createExportArtifact(target, preset, includeEffects, metadata)
       .then((artifact) => {
         if (!cancelled) {
           setState({ status: "ready", dataUrl: artifact.dataUrl, width: artifact.width, height: artifact.height });
@@ -113,6 +115,8 @@ export function ExportSection() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [flash, setFlash] = useState(false);
+  // SVG-Metadaten (#97) werden pro Export mitgegeben; Default an (wie im Issue).
+  const [embedMetadata, setEmbedMetadata] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -120,6 +124,18 @@ export function ExportSection() {
   const key = resolved?.key ?? "";
   const target = resolved?.target ?? null;
   const presets = presetsMap[key] ?? EMPTY_PRESETS;
+
+  /** Baut die SVG-Metadaten aus Dokument + Artefaktname (#97). */
+  const metadataFor = (artifactName: string): SvgMetadata | undefined => {
+    if (!embedMetadata || !doc) return undefined;
+    return {
+      title: artifactName,
+      description: doc.name,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      generator: "OpenFrame",
+    };
+  };
 
   useEffect(() => {
     if (!focusExportTick) return;
@@ -158,7 +174,12 @@ export function ExportSection() {
       const effectivePresets = presets.length ? presets : [{ id: "default", scale: 2, format: "PNG" as const, previewOpen: false }];
       for (const frame of frames) {
         for (const preset of effectivePresets) {
-          const artifact = await createExportArtifact({ kind: "node", node: frame, name: frame.name }, preset, includeEffects);
+          const artifact = await createExportArtifact(
+            { kind: "node", node: frame, name: frame.name },
+            preset,
+            includeEffects,
+            metadataFor(frame.name),
+          );
           downloadBlob(artifact.filename, artifact.blob);
           void persistExportCopy(artifact.filename, artifact.dataUrl);
           count += 1;
@@ -181,7 +202,7 @@ export function ExportSection() {
     let lastName = "";
     try {
       for (const preset of presets) {
-        const artifact = await createExportArtifact(target, preset, includeEffects);
+        const artifact = await createExportArtifact(target, preset, includeEffects, metadataFor(target.name));
         downloadBlob(artifact.filename, artifact.blob);
         void persistExportCopy(artifact.filename, artifact.dataUrl);
         lastName = artifact.filename;
@@ -245,6 +266,20 @@ export function ExportSection() {
           </p>
         </div>
 
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setEmbedMetadata((value) => !value)}
+            aria-pressed={embedMetadata}
+            title="Betten Titel, Beschreibung, Erstell-/Änderungsdatum und Generator-Vermerk in exportierte SVGs ein (#97)"
+            className="min-w-0 flex-1 text-left text-[10px] leading-snug text-muted transition-colors hover:text-text"
+          >
+            SVG-Metadaten einbetten
+            <span className="block text-[9px] text-faint">Titel, Datum & Generator im SVG</span>
+          </button>
+          <Switch checked={embedMetadata} onChange={setEmbedMetadata} label="SVG-Metadaten einbetten" />
+        </div>
+
         <div className="space-y-1.5">
           {presets.length === 0 && (
             <p className="rounded-md border border-dashed border-line px-2 py-3 text-center text-[10px] leading-relaxed text-faint">
@@ -300,12 +335,37 @@ export function ExportSection() {
                     Preview
                   </button>
                 </div>
+                {(preset.format === "JPG" || preset.format === "WEBP") && (
+                  <div className="mt-1 flex items-center gap-2 px-0.5" data-testid="export-quality">
+                    <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-faint">
+                      Qualität
+                    </span>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={1}
+                      step={0.01}
+                      aria-label={`${preset.format}-Qualität`}
+                      value={preset.quality ?? (preset.format === "JPG" ? 0.92 : 0.95)}
+                      onChange={(event) =>
+                        updateExportPreset(key, preset.id, { quality: Number(event.target.value) })
+                      }
+                      className="h-1 min-w-0 flex-1 cursor-pointer accent-[#0D99FF]"
+                    />
+                    <span className="w-8 shrink-0 text-right text-[9px] tabular-nums text-muted">
+                      {Math.round((preset.quality ?? (preset.format === "JPG" ? 0.92 : 0.95)) * 100)}%
+                    </span>
+                  </div>
+                )}
                 {preset.previewOpen && (
                   <PreviewThumb
                     target={target}
                     preset={preset}
                     includeEffects={includeEffects}
-                    depKey={`${key}|${preset.scale}|${preset.format}|${includeEffects ? "fx" : "frame"}`}
+                    metadata={metadataFor(target.name)}
+                    depKey={`${key}|${preset.scale}|${preset.format}|${preset.quality ?? "default"}|${
+                      includeEffects ? "fx" : "frame"
+                    }|${embedMetadata ? "meta" : "nometa"}`}
                   />
                 )}
               </div>
