@@ -228,6 +228,13 @@ export interface OpenFrameDocument {
   name: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Server-verwalteter, monoton wachsender Revisionszähler für optimistische
+   * Nebenläufigkeitsprüfung (#31). Wird vom Server bei jedem Schreibvorgang
+   * vergeben/erhöht; Clients dürfen ihn nicht selbst setzen. Optionale Felder
+   * alter Dateien werden als Revision 0 gelesen.
+   */
+  revision?: number;
   activePageId: string;
   pages: Page[];
 }
@@ -272,6 +279,18 @@ export type SceneOp =
   | { op: "delete_node"; nodeId: string }
   | { op: "move_node"; nodeId: string; parentId?: string | null; index?: number }
   | { op: "move_page"; pageId: string; index: number }
+  | {
+      /**
+       * Wandelt die ausgewählten Nodes in einen Frame um (#157): Mehrfachauswahl
+       * wird in einen neuen Frame gewrappt, eine einzelne Gruppe wird direkt zum
+       * Frame. Entspricht `convertSelectionToFrame` im Editor.
+       */
+      op: "wrap_in_frame";
+      nodeIds: string[];
+      /** Optionale vorgegebene ID des neuen Frames (sonst wird eine erzeugt). */
+      frameId?: string;
+      name?: string;
+    }
   | { op: "add_page"; page: Page; setActive?: boolean }
   | { op: "update_page"; pageId: string; patch: Partial<Page> }
   | { op: "delete_page"; pageId: string }
