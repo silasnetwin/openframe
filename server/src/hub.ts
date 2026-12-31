@@ -7,9 +7,9 @@ import {
   duplicateProject,
   findNodeInDocument,
   listProjects,
+  modifyProject,
   readProject,
   renameProject,
-  writeProject,
 } from "./storage.js";
 
 interface Client {
@@ -50,8 +50,6 @@ const WS_TIMEOUT = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.mi
 export class Hub {
   private clients = new Map<WebSocket, Client>();
   private pending = new Map<string, Pending>();
-  /** Laufende headless Read-Modify-Write-Sequenzen pro Projekt (serialisiert, verhindert Lost Updates). */
-  private projectQueues = new Map<string, Promise<unknown>>();
   private seq = 0;
 
   constructor(private log: (message: string) => void = () => {}) {}
@@ -193,15 +191,12 @@ export class Hub {
       const timeout = request.kind === "export_frame" ? Math.max(WS_TIMEOUT, 30_000) : WS_TIMEOUT;
       return this.forward(editor, request, timeout);
     }
-    // headless: apply_ops pro Projekt serialisieren, damit parallele Agent-Requests
-    // nicht verloren gehen (Lost Updates verhindern).
+    // headless: apply_ops durchläuft eine atomare, pro Projekt serialisierte
+    // Read-Modify-Write-Sequenz in der Storage-Schicht (#31) – keine
+    // verlorenen Updates bei parallelen Agent-Requests.
     if (request.kind === "apply_ops") {
-      return this.enqueueProjectTask(request.projectId, async () => {
-        const doc = await readProject(request.projectId);
-        const next = applyOps(doc, request.ops);
-        await writeProject(request.projectId, next);
-        return { document: next };
-      });
+      const saved = await modifyProject(request.projectId, (doc) => applyOps(doc, request.ops));
+      return { document: saved, revision: saved.revision ?? 0 };
     }
     return this.headless(request);
   }
@@ -218,28 +213,14 @@ export class Hub {
     });
   }
 
-  private enqueueProjectTask(projectId: string, task: () => Promise<unknown>): Promise<unknown> {
-    const existing = this.projectQueues.get(projectId);
-    if (existing) return existing;
-    // Die finally-Kette ist DIE zurückgegebene/gespeicherte Promise – so gibt es
-    // keine unbeobachtete abgeleitete Promise (würde sonst den Prozess crashen).
-    const run = task().finally(() => {
-      this.projectQueues.delete(projectId);
-    });
-    this.projectQueues.set(projectId, run);
-    return run;
-  }
-
   private async headless(request: AgentRequest): Promise<unknown> {
     switch (request.kind) {
       case "get_document":
         return { document: await readProject(request.projectId) };
 
       case "apply_ops": {
-        const doc = await readProject(request.projectId);
-        const next = applyOps(doc, request.ops);
-        await writeProject(request.projectId, next);
-        return { document: next };
+        const saved = await modifyProject(request.projectId, (doc) => applyOps(doc, request.ops));
+        return { document: saved, revision: saved.revision ?? 0 };
       }
 
       case "export_frame": {
