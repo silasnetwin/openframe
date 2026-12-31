@@ -361,4 +361,10 @@ Planned: multiplayer collaboration, components & variants, a plugin API, and mor
 
 ## License
 
-[Apache License 2.0](LICENSE) – Copyright 2026 OpenFrame contributors.
+[Apache License 2.0](LICENSE) - Copyright 2026 OpenFrame contributors.
+
+## Danksagung
+
+Ein herzlicher Dank geht an [@syphon161](https://github.com/syphon161) für die zahlreichen Issues und Pull Requests. Die sorgfältigen Fehlermeldungen, Verbesserungsvorschläge und Codebeiträge sind eine wertvolle Unterstützung für das Projekt.
+
+Weitere Beiträge sind jederzeit willkommen. Der Ablauf ist in [CONTRIBUTING.md](CONTRIBUTING.md) beschrieben.
