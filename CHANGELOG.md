@@ -20,6 +20,8 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - Layers panel search/filter (#82): live filter by name/type with ancestor context, match highlighting, `X/Y` count and an empty state.
 - Selection breadcrumb (#87): `Page › Frame › Group › Node` overlay above the canvas; clicking a segment selects that node (page segment clears selection).
 - Visible `:focus-visible` accent ring and missing control labels (#51/#133/#158): layer rows carry `title`/`aria-label`, the collapse button exposes `aria-expanded`, switches and the HEX field have accessible names.
+- ZIP export (#122): export the current selection, the active page or all frames as a ZIP archive (respects the selected presets/formats and naming). 
+- Align/distribute actions (#8): align left/center/right/top/middle/bottom and distribute horizontally/vertically for multi-selection (context menu, undoable).
 
 ### Fixed
 - Headless `apply_ops` queue could silently drop operations requested while another task was running for the same project; the read-modify-write now runs through one serialized per-project lock in the storage layer (#31).

@@ -120,6 +120,8 @@ interface EditorState {
   bringToFront: () => void;
   sendToBack: () => void;
   reorderSelection: (action: "forward" | "backward" | "front" | "back") => void;
+  alignSelection: (mode: "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom") => void;
+  distributeSelection: (axis: "horizontal" | "vertical") => void;
   groupSelected: () => void;
   ungroupSelected: () => void;
   convertSelectionToFrame: () => void;
@@ -644,6 +646,82 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (!reorderNodes(next, ids, action)) return;
     next.updatedAt = new Date().toISOString();
     get().commit(() => next);
+  },
+
+  alignSelection: (mode) => {
+    const { doc, selection } = get();
+    if (!doc || selection.length < 2) return;
+    const entries = topLevelSelection(doc, selection);
+    if (entries.length < 2) return;
+    const items = entries.map((entry) => {
+      const o = originOfPath(entry.path);
+      const n = entry.node;
+      return { id: n.id, x: n.x, y: n.y, w: n.width, h: n.height, ax: o.x + n.x, ay: o.y + n.y };
+    });
+    const minX = Math.min(...items.map((i) => i.ax));
+    const maxX = Math.max(...items.map((i) => i.ax + i.w));
+    const minY = Math.min(...items.map((i) => i.ay));
+    const maxY = Math.max(...items.map((i) => i.ay + i.h));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const patches: Record<string, Record<string, unknown>> = {};
+    for (const it of items) {
+      let ax = it.ax;
+      let ay = it.ay;
+      if (mode === "left") ax = minX;
+      else if (mode === "hcenter") ax = cx - it.w / 2;
+      else if (mode === "right") ax = maxX - it.w;
+      else if (mode === "top") ay = minY;
+      else if (mode === "vcenter") ay = cy - it.h / 2;
+      else if (mode === "bottom") ay = maxY - it.h;
+      const nx = Math.round(ax - (it.ax - it.x));
+      const ny = Math.round(ay - (it.ay - it.y));
+      if (nx !== it.x || ny !== it.y) patches[it.id] = { x: nx, y: ny };
+    }
+    if (!Object.keys(patches).length) return;
+    get().pushHistory();
+    get().updateNodesSilent(patches);
+  },
+
+  distributeSelection: (axis) => {
+    const { doc, selection } = get();
+    if (!doc || selection.length < 3) return;
+    const entries = topLevelSelection(doc, selection);
+    if (entries.length < 3) return;
+    const items = entries.map((entry) => {
+      const o = originOfPath(entry.path);
+      const n = entry.node;
+      return { id: n.id, x: n.x, y: n.y, w: n.width, h: n.height, ax: o.x + n.x, ay: o.y + n.y };
+    });
+    const patches: Record<string, Record<string, unknown>> = {};
+    if (axis === "horizontal") {
+      const sorted = [...items].sort((a, b) => a.ax - b.ax);
+      const min = sorted[0]!.ax;
+      const max = sorted[sorted.length - 1]!.ax + sorted[sorted.length - 1]!.w;
+      const totalW = sorted.reduce((s, i) => s + i.w, 0);
+      const gap = (max - min - totalW) / (sorted.length - 1);
+      let cursor = min;
+      for (const it of sorted) {
+        const nx = Math.round(cursor - (it.ax - it.x));
+        if (nx !== it.x) patches[it.id] = { ...(patches[it.id] || {}), x: nx };
+        cursor += it.w + gap;
+      }
+    } else {
+      const sorted = [...items].sort((a, b) => a.ay - b.ay);
+      const min = sorted[0]!.ay;
+      const max = sorted[sorted.length - 1]!.ay + sorted[sorted.length - 1]!.h;
+      const totalH = sorted.reduce((s, i) => s + i.h, 0);
+      const gap = (max - min - totalH) / (sorted.length - 1);
+      let cursor = min;
+      for (const it of sorted) {
+        const ny = Math.round(cursor - (it.ay - it.y));
+        if (ny !== it.y) patches[it.id] = { ...(patches[it.id] || {}), y: ny };
+        cursor += it.h + gap;
+      }
+    }
+    if (!Object.keys(patches).length) return;
+    get().pushHistory();
+    get().updateNodesSilent(patches);
   },
 
   groupSelected: () => {

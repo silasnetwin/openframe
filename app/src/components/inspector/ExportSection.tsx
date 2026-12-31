@@ -3,11 +3,14 @@ import type { ExportFormat, ExportPreset, SvgMetadata } from "@openframe/shared"
 import { AlertCircle, Check, Download, Eye, EyeOff, Loader2, Plus, X } from "lucide-react";
 import { useEditor } from "../../store/editor";
 import {
+  buildZip,
+  blobToUint8Array,
   createExportArtifact,
   downloadBlob,
   exportPixelSize,
   persistExportCopy,
   resolveExportTarget,
+  slugify,
   type ExportTarget,
 } from "../../lib/export";
 import { Section, Segmented, SelectInput, Switch } from "./Controls";
@@ -163,6 +166,55 @@ export function ExportSection() {
     return target.page.children.some(visit);
   })();
 
+  const effectivePresets = () =>
+    presets.length ? presets : [{ id: "default", scale: 2, format: "PNG" as const, previewOpen: false }];
+
+  const collectTargets = (scope: "selection" | "page" | "all-frames"): ExportTarget[] => {
+    if (!doc) return [];
+    const page = doc.pages.find((p) => p.id === doc.activePageId) ?? doc.pages[0];
+    if (!page) return [];
+    if (scope === "selection") return target ? [target] : [];
+    if (scope === "page") return [{ kind: "page", page, name: page.name }];
+    const frames = doc.pages.flatMap((p) => p.children.filter((n) => n.type === "frame"));
+    return frames.map((frame) => ({ kind: "node" as const, node: frame, name: frame.name }));
+  };
+
+  const handleExportZip = async (scope: "selection" | "page" | "all-frames") => {
+    if (busy || !doc) return;
+    const targets = collectTargets(scope);
+    if (!targets.length) {
+      setStatus({ kind: "error", text: "Keine exportierbaren Ziele gefunden." });
+      return;
+    }
+    setBusy(true);
+    setStatus(null);
+    try {
+      const entries: { name: string; data: Uint8Array }[] = [];
+      const used = new Map<string, number>();
+      for (const t of targets) {
+        for (const preset of effectivePresets()) {
+          const artifact = await createExportArtifact(t, preset, includeEffects, metadataFor(t.name));
+          void persistExportCopy(artifact.filename, artifact.dataUrl);
+          const base = artifact.filename;
+          const n = (used.get(base) ?? 0) + 1;
+          used.set(base, n);
+          const name = n === 1 ? base : base.replace(/(\.[^.]+)$/, `-${n}$1`);
+          entries.push({ name, data: await blobToUint8Array(artifact.blob) });
+        }
+      }
+      const label =
+        scope === "all-frames" ? "frames" : scope === "page" ? slugify((doc.pages.find((p) => p.id === doc.activePageId) ?? doc.pages[0])?.name ?? "seite") : slugify(target?.name ?? "auswahl");
+      const zipName = `${slugify(doc.name)}-${label}.zip`;
+      downloadBlob(zipName, buildZip(entries));
+      setStatus({ kind: "ok", text: `ZIP exportiert: ${entries.length} Datei(en)` });
+    } catch (error) {
+      console.error("[openframe] ZIP-Export fehlgeschlagen", error);
+      setStatus({ kind: "error", text: error instanceof Error ? error.message : "ZIP-Export fehlgeschlagen" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExportAllFrames = async () => {
     if (busy || !doc) return;
     const frames = doc.pages.flatMap((p) => p.children.filter((n) => n.type === "frame"));
@@ -171,9 +223,8 @@ export function ExportSection() {
     setStatus(null);
     let count = 0;
     try {
-      const effectivePresets = presets.length ? presets : [{ id: "default", scale: 2, format: "PNG" as const, previewOpen: false }];
       for (const frame of frames) {
-        for (const preset of effectivePresets) {
+        for (const preset of effectivePresets()) {
           const artifact = await createExportArtifact(
             { kind: "node", node: frame, name: frame.name },
             preset,
@@ -398,17 +449,54 @@ export function ExportSection() {
             <span className="min-w-0 break-words">{status.text}</span>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => void handleExportAllFrames()}
-          disabled={busy}
-          data-testid="export-all-frames-button"
-          title="Alle Frames aller Seiten mit den ausgewählten Vorgaben (oder PNG 2×) exportieren"
-          className="mt-1.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
-        >
-          <Download className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 truncate">Alle Frames exportieren</span>
-        </button>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleExportAllFrames()}
+            disabled={busy}
+            data-testid="export-all-frames-button"
+            title="Alle Frames aller Seiten mit den ausgewählten Vorgaben (oder PNG 2x) exportieren"
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">Alle Frames</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportZip("all-frames")}
+            disabled={busy}
+            data-testid="export-zip-all-frames-button"
+            title="Alle Frames als ZIP-Archiv exportieren (#122)"
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">ZIP (Frames)</span>
+          </button>
+        </div>
+        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleExportZip("page")}
+            disabled={busy}
+            data-testid="export-zip-page-button"
+            title="Aktuelle Seite als ZIP-Archiv exportieren (#122)"
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">ZIP (Seite)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportZip("selection")}
+            disabled={busy || !target}
+            data-testid="export-zip-selection-button"
+            title="Aktuelle Auswahl/Exportziel als ZIP-Archiv exportieren (#122)"
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-[10.5px] text-muted transition-colors hover:border-accent/60 hover:text-text disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">ZIP (Auswahl)</span>
+          </button>
+        </div>
         {hasBackgroundBlur && (
           <p className="mt-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9.5px] leading-relaxed text-amber-300">
             Hinweis: Hintergrund-Blur („Acrylic“) wird im Editor angezeigt, aber in SVG-/PNG-Exporten weggelassen – SVG

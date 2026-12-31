@@ -148,6 +148,121 @@ export function downloadDataUrl(filename: string, dataUrl: string): void {
   link.remove();
 }
 
+/* ------------------------------------------------------------------ */
+/* ZIP (store, dependency-free)                                        */
+/* ------------------------------------------------------------------ */
+
+interface ZipEntry {
+  name: string;
+  data: Uint8Array;
+}
+
+function crc32(buf: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i]!;
+    for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function dosDateTime(date = new Date()): { time: number; date: number } {
+  const year = Math.max(1980, date.getFullYear());
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2),
+    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+function strBytes(value: string): Uint8Array {
+  return new TextEncoder().encode(value);
+}
+
+function u16(v: number): number[] {
+  return [v & 0xff, (v >>> 8) & 0xff];
+}
+function u32(v: number): number[] {
+  return [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+}
+
+function concatChunks(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const out = new Uint8Array(new ArrayBuffer(total));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+export function buildZip(entries: ZipEntry[]): Blob {
+  const local: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  const { time, date } = dosDateTime();
+
+  for (const entry of entries) {
+    const name = strBytes(entry.name.replace(/\\/g, "/"));
+    const data = entry.data;
+    const crc = crc32(data);
+    const localHeader = new Uint8Array([
+      ...u32(0x04034b50),
+      ...u16(20), // version needed
+      ...u16(0x0800), // utf-8 flag
+      ...u16(0), // store
+      ...u16(time),
+      ...u16(date),
+      ...u32(crc),
+      ...u32(data.length),
+      ...u32(data.length),
+      ...u16(name.length),
+      ...u16(0), // extra
+    ]);
+    local.push(localHeader, name, data);
+
+    const centralHeader = new Uint8Array([
+      ...u32(0x02014b50),
+      ...u16(20), // version made by
+      ...u16(20), // version needed
+      ...u16(0x0800),
+      ...u16(0),
+      ...u16(time),
+      ...u16(date),
+      ...u32(crc),
+      ...u32(data.length),
+      ...u32(data.length),
+      ...u16(name.length),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u32(0),
+      ...u32(offset),
+    ]);
+    central.push(centralHeader, name);
+    offset += localHeader.length + name.length + data.length;
+  }
+
+  const centralSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array([
+    ...u32(0x06054b50),
+    ...u16(0),
+    ...u16(0),
+    ...u16(entries.length),
+    ...u16(entries.length),
+    ...u32(centralSize),
+    ...u32(offset),
+    ...u16(0),
+  ]);
+
+  return new Blob([concatChunks([...local, ...central, end]) as BlobPart], { type: "application/zip" });
+}
+
+export async function blobToUint8Array(blob: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
