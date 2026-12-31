@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # TypeScript-7-Major ist blockiert, bis typescript-eslint TS7 offiziell
+    # unterstützt (Peer-Range <6.1.0) – siehe PR #191. Minor/Patch bleiben aktiv.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -13,6 +18,9 @@ updates:
     directory: "/app"
     schedule:
       interval: "weekly"
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -22,6 +30,9 @@ updates:
     directory: "/server"
     schedule:
       interval: "weekly"
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         patterns: ["*"]
