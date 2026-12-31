@@ -11,9 +11,19 @@ attached to the corresponding [GitHub Releases](https://github.com/silasnetwin/o
 - MCP tool `convert_to_frame` (#157) plus the shared `wrap_in_frame` scene op: wraps a selection into a new frame (single group converts in place), mirroring the editor's Ctrl+Alt+G.
 - Asset garbage collection (#33): `npm run cleanup:assets` lists (dry-run) or deletes (`--apply`, 7-day grace by default) assets not referenced by any active document, `.history/` snapshot or trash entry.
 - `listProjects` summary cache keyed by mtime+size (#78), so project listing no longer re-parses every project file on each call.
+- SVG export metadata (#97): optional `<title>`/`<desc>` plus an RDF Dublin-Core/`xmp:CreatorTool` block (title, description, author when present, created/modified, generator) for editor and MCP exports; the export panel has a metadata toggle (on by default).
+- JPG/WEBP quality control per export preset (#128): a quality slider is shown for lossy formats and passed through to the rasterizer (defaults 0.92/0.95).
+- “Copy as SVG” in the node context menu (#83), offering `image/svg+xml` plus a plain-text SVG fallback.
+- Node blend modes (#69): 16 CSS/SVG blend modes (multiply, screen, overlay, …) selectable in the inspector and rendered in canvas, SVG and raster exports.
+- Horizontal/vertical node flipping (#71): `flipH`/`flipV` render as center-anchored negative scale (transform + matrix), with inspector toggle buttons.
+- Stroke dash patterns, line caps and line joins (#73): new `Stroke` fields render as `stroke-dasharray`/`stroke-linecap`/`stroke-linejoin`, survive MCP normalization and are editable in the inspector.
+- Layers panel search/filter (#82): live filter by name/type with ancestor context, match highlighting, `X/Y` count and an empty state.
+- Selection breadcrumb (#87): `Page › Frame › Group › Node` overlay above the canvas; clicking a segment selects that node (page segment clears selection).
+- Visible `:focus-visible` accent ring and missing control labels (#51/#133/#158): layer rows carry `title`/`aria-label`, the collapse button exposes `aria-expanded`, switches and the HEX field have accessible names.
 
 ### Fixed
 - Headless `apply_ops` queue could silently drop operations requested while another task was running for the same project; the read-modify-write now runs through one serialized per-project lock in the storage layer (#31).
+- TypeScript 7 dependency PRs (#188/#189/#191) are blocked upstream by `typescript-eslint`'s peer range (`<6.1.0`); the major is ignored in Dependabot until the ecosystem supports TS 7, while 6.x minor/patch updates continue.
 
 ## [0.4.0] – 2026-12-31
 
