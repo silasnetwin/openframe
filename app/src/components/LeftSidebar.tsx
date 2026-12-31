@@ -1,8 +1,39 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { SceneNode } from "@openframe/shared";
-import { applyOps, createPage, getActivePage } from "@openframe/shared";
-import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Image as ImageIcon, Layers, Lock, PenTool, Plus, Square, Trash2, Type, Unlock } from "lucide-react";
+import { applyOps, createPage, findNodePath, getActivePage, walkNodes } from "@openframe/shared";
+import { ChevronRight, Circle, Eye, EyeOff, File, Frame, Image as ImageIcon, Layers, Lock, PenTool, Plus, Search, Square, Trash2, Type, Unlock, X } from "lucide-react";
 import { useEditor } from "../store/editor";
+
+/** Aktiver Ebenen-Filter (#82): `visible` enthält Treffer + alle Vorfahren. */
+interface LayerFilter {
+  query: string;
+  visible: Set<string>;
+  matches: Set<string>;
+}
+
+const TYPE_LABELS: Record<SceneNode["type"], string> = {
+  frame: "Frame",
+  group: "Gruppe",
+  rectangle: "Rechteck",
+  ellipse: "Ellipse",
+  text: "Text",
+  vector: "Vektor",
+  image: "Bild",
+};
+
+/** Hebt den Suchtreffer im Namen hervor. */
+function HighlightedName({ name, query }: { name: string; query: string }) {
+  if (!query) return <>{name}</>;
+  const idx = name.toLowerCase().indexOf(query);
+  if (idx < 0) return <>{name}</>;
+  return (
+    <>
+      {name.slice(0, idx)}
+      <mark className="rounded-sm bg-accent/30 px-0 text-inherit">{name.slice(idx, idx + query.length)}</mark>
+      {name.slice(idx + query.length)}
+    </>
+  );
+}
 
 const TYPE_ICONS: Record<SceneNode["type"], ReactNode> = {
   frame: <Frame className="h-3 w-3" />,
@@ -111,7 +142,7 @@ function PagesPanel() {
 /* Ebenen                                                              */
 /* ------------------------------------------------------------------ */
 
-function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
+function LayerRow({ node, depth, filter }: { node: SceneNode; depth: number; filter: LayerFilter | null }) {
   const selected = useEditor((s) => s.selection.includes(node.id));
   const setSelection = useEditor((s) => s.setSelection);
   const toggleSelection = useEditor((s) => s.toggleSelection);
@@ -120,6 +151,14 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
   const [renaming, setRenaming] = useState(false);
 
   const hasChildren = (node.children?.length ?? 0) > 0;
+  // Während einer Suche werden Treffer und ihre Vorfahren erzwungen aufgeklappt.
+  const isCollapsed = collapsed && !filter;
+
+  if (filter && !filter.visible.has(node.id)) return null;
+
+  const rowTitle = `${TYPE_LABELS[node.type]} · ${node.name}${node.locked ? " · gesperrt" : ""}${
+    node.visible ? "" : " · ausgeblendet"
+  }`;
 
   return (
     <>
@@ -136,19 +175,24 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
           if (!state.selection.includes(node.id)) state.setSelection([node.id]);
           state.openContextMenu({ x: event.clientX, y: event.clientY, kind: "node", nodeId: node.id });
         }}
+        title={rowTitle}
+        aria-label={rowTitle}
         className={`group flex h-7 cursor-default items-center gap-1 pr-1.5 text-[11px] transition-colors ${
           selected ? "bg-accent-soft text-text" : "text-muted hover:bg-panel-2 hover:text-text"
         } ${node.visible ? "" : "opacity-55"}`}
         style={{ paddingLeft: 6 + depth * 12 }}
       >
         <button
+          type="button"
           onClick={(event) => {
             event.stopPropagation();
             setCollapsed((c) => !c);
           }}
+          aria-label={isCollapsed ? "Gruppe aufklappen" : "Gruppe zuklappen"}
+          aria-expanded={!isCollapsed}
           className={`flex h-4 w-4 shrink-0 items-center justify-center ${hasChildren ? "text-faint hover:text-text" : "pointer-events-none opacity-0"}`}
         >
-          <ChevronRight className={`h-3 w-3 transition-transform ${collapsed ? "" : "rotate-90"}`} />
+          <ChevronRight className={`h-3 w-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
         </button>
         <span className={`shrink-0 ${selected ? "text-accent" : "opacity-60"}`}>{TYPE_ICONS[node.type]}</span>
         {renaming ? (
@@ -172,7 +216,9 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
             className="min-w-0 flex-1 rounded border border-accent/60 bg-panel-2 px-1 py-0.5 text-[11px] text-text outline-none"
           />
         ) : (
-          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate">
+            <HighlightedName name={node.name} query={filter?.query ?? ""} />
+          </span>
         )}
         <button
           onClick={(event) => {
@@ -199,9 +245,11 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
           {node.visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
         </button>
       </div>
-      {!collapsed &&
+      {!isCollapsed &&
         hasChildren &&
-        [...node.children!].reverse().map((child) => <LayerRow key={child.id} node={child} depth={depth + 1} />)}
+        [...node.children!]
+          .reverse()
+          .map((child) => <LayerRow key={child.id} node={child} depth={depth + 1} filter={filter} />)}
     </>
   );
 }
@@ -209,16 +257,70 @@ function LayerRow({ node, depth }: { node: SceneNode; depth: number }) {
 function LayersPanel() {
   const doc = useEditor((s) => s.doc);
   const page = doc ? getActivePage(doc) : null;
+  const [query, setQuery] = useState("");
+
+  // Filter (#82): Treffer nach Name/Typ plus alle ihre Vorfahren sichtbar halten.
+  const { filter, totalCount, matchCount } = useMemo(() => {
+    if (!page) return { filter: null as LayerFilter | null, totalCount: 0, matchCount: 0 };
+    const all: SceneNode[] = [];
+    walkNodes(page.children, (node) => all.push(node));
+    const q = query.trim().toLowerCase();
+    if (!q) return { filter: null, totalCount: all.length, matchCount: 0 };
+    const matches = new Set(
+      all.filter((node) => node.name.toLowerCase().includes(q) || node.type.toLowerCase().includes(q)).map((node) => node.id),
+    );
+    const visible = new Set<string>(matches);
+    for (const id of matches) {
+      findNodePath(page.children, id)?.forEach((ancestor) => visible.add(ancestor.id));
+    }
+    return { filter: { query: q, visible, matches }, totalCount: all.length, matchCount: matches.size };
+  }, [page, query]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-8 shrink-0 items-center justify-between px-3">
         <span className="text-[11px] font-semibold text-text/90">Ebenen</span>
-        <span className="text-[10px] tabular-nums text-faint">{page?.children.length ?? 0}</span>
+        <span className="text-[10px] tabular-nums text-faint" data-testid="layers-count">
+          {filter ? `${matchCount}/${totalCount}` : totalCount}
+        </span>
       </header>
+      <div className="shrink-0 px-2 pb-1.5">
+        <div className="flex h-7 items-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 transition-colors focus-within:border-accent/60">
+          <Search className="h-3 w-3 shrink-0 text-faint" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Ebenen suchen…"
+            aria-label="Ebenen nach Name oder Typ durchsuchen"
+            data-testid="layers-search"
+            className="min-w-0 flex-1 bg-transparent text-[10.5px] text-text outline-none placeholder:text-faint"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Suche löschen"
+              title="Suche löschen"
+              className="shrink-0 text-faint transition-colors hover:text-text"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-        {page && [...page.children].reverse().map((node) => <LayerRow key={node.id} node={node} depth={0} />)}
-        {page && page.children.length === 0 && <p className="px-3 py-2 text-[10px] text-faint">Noch keine Ebenen.</p>}
+        {page &&
+          [...page.children]
+            .reverse()
+            .map((node) => <LayerRow key={node.id} node={node} depth={0} filter={filter} />)}
+        {page && page.children.length === 0 && (
+          <p className="px-3 py-2 text-[10px] text-faint">Noch keine Ebenen.</p>
+        )}
+        {page && page.children.length > 0 && filter && matchCount === 0 && (
+          <p className="px-3 py-2 text-[10px] text-faint" data-testid="layers-no-match">
+            Keine Ebenen für „{query.trim()}“ gefunden.
+          </p>
+        )}
       </div>
     </div>
   );

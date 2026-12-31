@@ -20,6 +20,7 @@ import { useEditor } from "../store/editor";
 import { insertImageFiles } from "../lib/imageInsert";
 import { measureTextInBrowser } from "../lib/text";
 import { TextEditOverlay } from "./TextEditOverlay";
+import { Breadcrumb } from "./Breadcrumb";
 
 /* ------------------------------------------------------------------ */
 /* Typen                                                              */
@@ -762,6 +763,7 @@ export function Canvas() {
 
   return (
     <div className="relative min-w-0 flex-1 overflow-hidden bg-canvas">
+      <Breadcrumb />
       <div
         ref={containerRef}
         onPointerDown={onPointerDown}

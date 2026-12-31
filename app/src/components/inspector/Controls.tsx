@@ -153,6 +153,8 @@ export function ColorInput({ value, onChange }: { value: string; onChange: (valu
       </label>
       <input
         value={value}
+        aria-label="Farbwert (HEX)"
+        title="Farbwert (HEX)"
         onChange={(event) => onChange(event.target.value)}
         className="min-w-0 flex-1 bg-transparent font-mono text-[10px] uppercase text-text outline-none"
         spellCheck={false}
